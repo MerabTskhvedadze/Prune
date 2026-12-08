@@ -171,7 +171,7 @@ public enum DefaultRules {
         rule(
             "hedging.kind_sort_of",
             .hedging,
-            #"\b(?:kind\s+of|sort\s+of)\s+"#,
+            #"(?<!\b(?:a|an|the|what|which|this|that|any|some|every|each|same|one|no)\s)\b(?:kind\s+of|sort\s+of)\s+"#,
             ""
         ),
         rule(
@@ -183,7 +183,7 @@ public enum DefaultRules {
         rule(
             "hedging.discourse_fillers",
             .hedging,
-            #"(?:,\s*)?\b(?:if\s+that\s+makes\s+sense|you\s+know|to\s+be\s+(?:completely\s+)?honest|in\s+my\s+opinion|at\s+the\s+end\s+of\s+the\s+day|for\s+the\s+most\s+part|as\s+a\s+matter\s+of\s+fact|just\s+to\s+be\s+clear)\b,?"#,
+            #"(?:,\s*)?\b(?:if\s+that\s+makes\s+sense|to\s+be\s+(?:completely\s+)?honest|in\s+my\s+opinion|at\s+the\s+end\s+of\s+the\s+day|for\s+the\s+most\s+part|as\s+a\s+matter\s+of\s+fact|just\s+to\s+be\s+clear)\b,?"#,
             ""
         ),
         rule(

@@ -77,6 +77,7 @@ public enum CompressionProviderError: Error, Sendable, LocalizedError {
     case nonLocalEndpointRejected
     case invalidResponse
     case emptyOutput
+    case truncatedOutput
     case timeout
 
     public var errorDescription: String? {
@@ -85,6 +86,7 @@ public enum CompressionProviderError: Error, Sendable, LocalizedError {
         case .nonLocalEndpointRejected: return "Rejected non-localhost endpoint (Prune enforces 100% local execution)."
         case .invalidResponse: return "Invalid response from local compression provider."
         case .emptyOutput: return "Local provider returned an empty rewrite."
+        case .truncatedOutput: return "Local provider stopped at its token limit; the rewrite is incomplete."
         case .timeout: return "Local compression request timed out."
         }
     }

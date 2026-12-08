@@ -20,6 +20,9 @@ public enum ProtectedZoneParser {
             // 2. Inline code spans
             (.inlineCode, #"`[^`\n]+`"#, []),
 
+            // 2b. Call identifiers in unfenced code (`utilize(cache)`), so prose rules never rename them
+            (.inlineCode, #"\b[A-Za-z_][A-Za-z0-9_.]*(?=\()"#, []),
+
             // 3. Stack traces across Python, JS/TS, Java, Swift, Rust, Go
             (.stackTrace, #"(?m)^[ \t]*Traceback \(most recent call last\):[^\n]*$"#, []),
             (.stackTrace, #"(?m)^[ \t]*File "[^"]+", line \d+[^\n]*$"#, []),
@@ -209,6 +212,12 @@ public enum ProtectedZoneParser {
 
     /// Extracts canonical hard-constraint directives from text.
     public static func extractHardConstraints(from text: String) -> Set<HardConstraint> {
+        // "if you don't mind" is politeness, not a directive. Without this, removing it fails the invariant check.
+        let text = text.replacingOccurrences(
+            of: #"if\s+you\s+don't\s+mind"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
         guard !text.isEmpty else { return [] }
         let fullRange = NSRange(location: 0, length: text.utf16.count)
         var found: Set<HardConstraint> = []

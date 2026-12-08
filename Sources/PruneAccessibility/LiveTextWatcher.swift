@@ -4,8 +4,8 @@ import ApplicationServices
 import PruneCore
 
 /// Watches the frontmost allowlisted macOS application using `NSWorkspace`, dual-level `AXObserver`
-/// (app + focused element), and a zero-idle-cost typing activity safety net for Electron/Chromium apps
-/// that omit `kAXValueChangedNotification`.
+/// (app + focused element), and a 280 ms typing-activity check for Electron/Chromium apps that omit
+/// `kAXValueChangedNotification`. The check reads AX only within 1.5 s of a key press.
 @MainActor
 public final class LiveTextWatcher {
 
@@ -190,11 +190,10 @@ public final class LiveTextWatcher {
         let pid = frontmost.processIdentifier
         FocusedElementReader.primeAccessibility(pid: pid, bundleID: bundleID)
         installAXObserver(for: pid)
-        attachFocusedElementNotifications(for: pid)
         startTypingActivitySafetyNet()
 
         // Chromium/Electron builds its AX tree asynchronously right after AXManualAccessibility is set,
-        // so read once quickly and re-bind focused element notifications shortly after.
+        // so wait briefly before the first read. That read binds the element-level notifications.
         scheduleSnapshotRead(delayMS: 220)
     }
 
@@ -236,13 +235,14 @@ public final class LiveTextWatcher {
         activeObservedPID = pid
     }
 
-    /// Also registers `AXValueChanged` and `AXSelectedTextChanged` directly on the focused element,
-    /// because many Cocoa, WebKit, and Electron controls do not bubble these to `AXApplication`.
-    private func attachFocusedElementNotifications(for pid: pid_t) {
+    /// Also registers `AXValueChanged` and `AXSelectedTextChanged` directly on the text element that
+    /// the reader resolved (in Electron the raw focused element can be the window), because many
+    /// Cocoa, WebKit, and Electron controls do not bubble these to `AXApplication`.
+    private func observeFocusedElement(_ focused: AXUIElement) {
         guard let observer = activeObserver else { return }
+        if let observedFocusedElement, CFEqual(observedFocusedElement, focused) { return }
         detachFocusedElementNotifications()
 
-        guard let focused = FocusedElementReader.focusedElement(for: pid) else { return }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         AXObserverAddNotification(observer, focused, kAXValueChangedNotification as CFString, refcon)
         AXObserverAddNotification(observer, focused, kAXSelectedTextChangedNotification as CFString, refcon)
@@ -281,7 +281,7 @@ public final class LiveTextWatcher {
         activeObservedPID = nil
     }
 
-    /// Zero-idle-cost safety net for Electron/Chromium/WebKit apps whose AX implementations drop
+    /// Safety net for Electron/Chromium/WebKit apps whose AX implementations drop
     /// `kAXValueChangedNotification`. Only reads AX when macOS reports a key press within the last 1.5s,
     /// and skips downstream work unless text or caret actually changed.
     private func startTypingActivitySafetyNet() {
@@ -315,9 +315,7 @@ public final class LiveTextWatcher {
             lastDeliveredText = nil
             lastDeliveredCaret = nil
             onContextInvalidated?()
-            if let pid = activeObservedPID {
-                attachFocusedElementNotifications(for: pid)
-            }
+            detachFocusedElementNotifications()
         }
 
         scheduleSnapshotRead()
@@ -348,6 +346,7 @@ public final class LiveTextWatcher {
             {
                 return
             }
+            observeFocusedElement(snapshot.element)
             lastDeliveredText = snapshot.text
             lastDeliveredCaret = snapshot.selectedRange.location
             onSnapshot?(snapshot)

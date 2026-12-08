@@ -138,6 +138,36 @@ struct Tier1LinterTests {
         }
     }
 
+    @Test("Keeps real verbs and nouns that look like filler")
+    func keepsYouKnowAndSortOf() {
+        #expect(linter.analyze(bufferText: "Do you know why this function fails when the input is empty?") == nil)
+
+        let sorted = linter.analyze(
+            bufferText: "Please do a sort of the list by date and then basically return the first item"
+        )
+        #expect(sorted?.compressedText == "Do a sort of the list by date and then return the first item")
+    }
+
+    @Test("Removes \"if you don't mind\" but still enforces a real \"don't\"")
+    func removesIfYouDontMind() {
+        let polite = linter.analyze(bufferText: "Could you please review this pull request if you don't mind")
+        #expect(polite?.compressedText == "Review this pull request")
+
+        let constrained = linter.analyze(
+            bufferText: "Could you please fix the parser if you don't mind, but don't touch the tests"
+        )
+        #expect(constrained?.compressedText.contains("don't touch the tests") == true)
+        #expect(ProtectedZoneParser.extractHardConstraints(from: "fix it if you don't mind").isEmpty)
+    }
+
+    @Test("Never renames call identifiers in unfenced code")
+    func protectsCallIdentifiers() {
+        let suggestion = linter.analyze(
+            bufferText: "func load() { let x = utilize(cache) } // basically we make use of the cache in order to be fast"
+        )
+        #expect(suggestion?.compressedText.contains("utilize(cache)") == true)
+    }
+
     @Test("Executes under 5ms across representative prompts")
     func meetsSubFiveMillisecondLatencyBudget() {
         let prompt = "Hey Claude, I was wondering if you could basically help me build an application that has user auth and exports CSV files in order to save time, thanks so much!"

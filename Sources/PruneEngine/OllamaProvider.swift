@@ -77,12 +77,14 @@ public struct OllamaProvider: Tier2CompressionProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = configuration.timeoutSeconds
 
+        // A rewrite is shorter than its input, so twice the input estimate leaves room for tokenizer differences.
+        let numPredict = max(256, TokenEstimator.estimateTokens(maskedText) * 2)
         let payload = OllamaGenerateRequest(
             model: configuration.model,
             system: Tier2PromptTemplates.systemInstructions,
             prompt: Tier2PromptTemplates.userPrompt(forMaskedText: maskedText),
             stream: false,
-            options: OllamaOptions(temperature: 0.1, numPredict: 256)
+            options: OllamaOptions(temperature: 0.1, numPredict: numPredict)
         )
         request.httpBody = try JSONEncoder().encode(payload)
 
@@ -91,7 +93,16 @@ public struct OllamaProvider: Tier2CompressionProvider {
             throw CompressionProviderError.invalidResponse
         }
 
+        return try Self.parseGenerateResponse(data, numPredict: numPredict)
+    }
+
+    /// Decodes a non-streaming `/api/generate` reply. Throws when the model stopped at the token cap:
+    /// a cut-off rewrite is shorter than the input, so it would pass every subtractive check.
+    static func parseGenerateResponse(_ data: Data, numPredict: Int) throws -> String {
         let decoded = try JSONDecoder().decode(OllamaGenerateResponse.self, from: data)
+        if decoded.doneReason == "length" || (decoded.evalCount ?? 0) >= numPredict {
+            throw CompressionProviderError.truncatedOutput
+        }
         let cleaned = sanitizeModelOutput(decoded.response)
         guard !cleaned.isEmpty else {
             throw CompressionProviderError.emptyOutput
@@ -99,7 +110,7 @@ public struct OllamaProvider: Tier2CompressionProvider {
         return cleaned
     }
 
-    private func sanitizeModelOutput(_ raw: String) -> String {
+    private static func sanitizeModelOutput(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // Strip accidental surrounding quotes if a small local model wrapped its response.
         if text.count >= 2,
@@ -133,4 +144,12 @@ private struct OllamaOptions: Encodable {
 
 private struct OllamaGenerateResponse: Decodable {
     let response: String
+    let doneReason: String?
+    let evalCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case response
+        case doneReason = "done_reason"
+        case evalCount = "eval_count"
+    }
 }

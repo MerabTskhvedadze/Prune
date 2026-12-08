@@ -33,19 +33,46 @@ struct AppPolicyAndEngineTests {
         }
     }
 
-    @Test("Allows default AI apps, IDEs, browsers, and terminals")
+    @Test("Allows default AI apps, IDEs, and browsers; terminals are opt-in")
     func allowsDefaultTargetApps() {
         for id in [
             "com.anthropic.claudefordesktop",
             "com.todesktop.230313mzl4w4u92",
             "com.microsoft.VSCode",
             "com.apple.Safari",
-            "com.mitchellh.ghostty",
         ] {
             #expect(AppPolicy.evaluate(bundleID: id) == .allowed)
         }
+        let ghostty = "com.mitchellh.ghostty"
+        #expect(AppPolicy.evaluate(bundleID: ghostty) == .notAllowlisted)
+        #expect(AppPolicy.evaluate(bundleID: ghostty, allowlistedBundleIDs: [ghostty]) == .allowed)
         #expect(AppPolicy.evaluate(bundleID: AppPolicy.selfBundleID) == .deniedSelf)
         #expect(AppPolicy.evaluate(bundleID: "com.unknown.randomapp") == .notAllowlisted)
+    }
+
+    @Test("Live pill only in AI apps and browsers; IDEs, terminals and notes apps need the manual shortcut")
+    func manualTriggerOnlyCategories() {
+        #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.anthropic.claudefordesktop"))
+        #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.apple.Safari"))
+        #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.unknown.randomapp"))
+        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.microsoft.VSCode"))
+        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.mitchellh.ghostty"))
+        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.tinyspeck.slackmacgap"))
+    }
+
+    @Test("Ollama reply that stopped at the token cap is rejected")
+    func ollamaRejectsTruncatedReply() throws {
+        let complete = Data(#"{"response":" \"Refactor parser.\" ","done":true,"done_reason":"stop","eval_count":5}"#.utf8)
+        #expect(try OllamaProvider.parseGenerateResponse(complete, numPredict: 256) == "Refactor parser.")
+
+        let byReason = Data(#"{"response":"Refactor par","done":true,"done_reason":"length","eval_count":3}"#.utf8)
+        #expect(throws: CompressionProviderError.self) {
+            try OllamaProvider.parseGenerateResponse(byReason, numPredict: 256)
+        }
+        let byCount = Data(#"{"response":"Refactor par","done":true,"eval_count":256}"#.utf8)
+        #expect(throws: CompressionProviderError.self) {
+            try OllamaProvider.parseGenerateResponse(byCount, numPredict: 256)
+        }
     }
 
     @Test("SensitiveTextGuard detects API keys, JWTs, PEM blocks, and password assignments")

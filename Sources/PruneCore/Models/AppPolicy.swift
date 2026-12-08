@@ -109,8 +109,23 @@ public enum AppPolicy {
         AllowlistedApp(bundleID: "com.linear", displayName: "Linear", category: .notes),
     ]
 
+    /// Terminals stay in `defaultAllowlist` (so Settings can list them) but are off by default:
+    /// their AX text holds the shell prompt and scrollback, not only the user's prompt.
     public static var defaultAllowlistedBundleIDs: Set<String> {
-        Set(defaultAllowlist.map(\.bundleID))
+        Set(defaultAllowlist.filter { $0.category != .terminal }.map(\.bundleID))
+    }
+
+    public static func category(for bundleID: String) -> AppCategory? {
+        defaultAllowlist.first { $0.bundleID == bundleID }?.category
+    }
+
+    /// In IDEs, terminals and notes apps `Tab` has its own meaning (indent, completion, lists),
+    /// so Prune shows a pill there only after the manual shortcut. Unlisted apps keep the live pill.
+    public static func isManualTriggerOnly(bundleID: String) -> Bool {
+        switch category(for: bundleID) {
+        case .ide, .terminal, .notes: return true
+        case .aiApp, .browser, nil: return false
+        }
     }
 
     public static func evaluate(

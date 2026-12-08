@@ -7,6 +7,8 @@ import PruneCore
 public enum ReplacementOutcome: Sendable, Equatable {
     case replacedViaAX
     case replacedViaClipboardFallback
+    /// `⌘V` was posted, but the field could not be read back to confirm the result.
+    case pastedUnverified
     case abortedTextChanged
     case failed
 }
@@ -16,14 +18,14 @@ public enum ReplacementOutcome: Sendable, Equatable {
 /// 2. Primary: writes directly via `kAXSelectedTextRangeAttribute` + `kAXSelectedTextAttribute` (preserves clipboard)
 ///    and verifies readback because Chromium/Electron sometimes return `.success` while silently ignoring AX writes.
 /// 3. Fallback: snapshots pasteboard -> selects target span -> copies compressed text with transient markers ->
-///    posts `⌘V` via `CGEvent` -> restores original pasteboard after settle delay.
+///    posts `⌘V` via `CGEvent` -> restores original pasteboard after settle delay -> reads the field back.
 @MainActor
 public enum TextReplacementEngine {
 
     public static func replace(
         suggestion: CompressionSuggestion,
         in snapshot: TextFieldSnapshot
-    ) -> ReplacementOutcome {
+    ) async -> ReplacementOutcome {
         // Guard against stale writes if the user kept typing before pressing Tab.
         guard let current = FocusedElementReader.snapshot(
             element: snapshot.element,
@@ -40,7 +42,8 @@ public enum TextReplacementEngine {
         let targetSpan = resolvedTargetSpan(suggestion: suggestion, in: current)
         let quirks = AppQuirksRegistry.quirks(for: snapshot.bundleID)
 
-        if !quirks.preferPasteStrategy {
+        // Aggregated text has its own offsets, so a range write or range selection could hit the wrong text.
+        if !quirks.preferPasteStrategy, !current.isTextAggregated {
             if writeDirectlyViaAX(
                 replacement: suggestion.compressedText,
                 element: snapshot.element,
@@ -52,20 +55,34 @@ public enum TextReplacementEngine {
                    bundleID: snapshot.bundleID,
                    appName: snapshot.appName,
                    expectedCompressed: suggestion.compressedText
-               )
+               ) == true
             {
                 return .replacedViaAX
             }
         }
 
-        let pasted = replaceViaClipboardFallback(
+        // `⌘A` in a terminal selects the scrollback and `⌘V` then pastes into the shell, so never use it there.
+        let coversWholeBuffer = targetSpan.location == 0 && targetSpan.length >= current.totalUTF16Length - 2
+        let pasted = await replaceViaClipboardFallback(
             replacement: suggestion.compressedText,
             element: snapshot.element,
-            utf16Span: targetSpan,
-            isWholeBufferReplacement: targetSpan.location == 0 && targetSpan.length >= current.totalUTF16Length - 2,
+            utf16Span: current.isTextAggregated ? nil : targetSpan,
+            allowSelectAll: coversWholeBuffer && AppPolicy.category(for: snapshot.bundleID) != .terminal,
             settleMS: quirks.pasteSettleMS
         )
-        return pasted ? .replacedViaClipboardFallback : .failed
+        guard pasted else { return .failed }
+
+        switch verifyReplacementApplied(
+            element: snapshot.element,
+            pid: snapshot.pid,
+            bundleID: snapshot.bundleID,
+            appName: snapshot.appName,
+            expectedCompressed: suggestion.compressedText
+        ) {
+        case true?: return .replacedViaClipboardFallback
+        case false?: return .failed
+        case nil: return .pastedUnverified
+        }
     }
 
     // MARK: - Primary AX Direct Write
@@ -93,22 +110,27 @@ public enum TextReplacementEngine {
         ) == .success
     }
 
+    /// Reads the field back. Returns `nil` when the field cannot be read (web editors can replace
+    /// the element after a paste). Compares with collapsed whitespace because editors re-wrap lines.
     private static func verifyReplacementApplied(
         element: AXUIElement,
         pid: pid_t,
         bundleID: String,
         appName: String,
         expectedCompressed: String
-    ) -> Bool {
-        guard let updated = FocusedElementReader.snapshot(
+    ) -> Bool? {
+        let updated = FocusedElementReader.snapshot(
             element: element,
             pid: pid,
             bundleID: bundleID,
             appName: appName
-        ) else {
-            return false
+        ) ?? NSRunningApplication(processIdentifier: pid).flatMap { FocusedElementReader.snapshot(for: $0) }
+        guard let updated else { return nil }
+
+        func collapsed(_ text: String) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
-        return updated.text.contains(expectedCompressed)
+        return collapsed(updated.text).contains(collapsed(expectedCompressed))
     }
 
     // MARK: - Clipboard Snapshot + Synthetic ⌘V Fallback
@@ -116,10 +138,10 @@ public enum TextReplacementEngine {
     private static func replaceViaClipboardFallback(
         replacement: String,
         element: AXUIElement,
-        utf16Span: UTF16Span,
-        isWholeBufferReplacement: Bool,
+        utf16Span: UTF16Span?,
+        allowSelectAll: Bool,
         settleMS: Int
-    ) -> Bool {
+    ) async -> Bool {
         let pasteboard = NSPasteboard.general
         let savedItems: [[String: Data]] = (pasteboard.pasteboardItems ?? []).map { item in
             var dict: [String: Data] = [:]
@@ -133,16 +155,17 @@ public enum TextReplacementEngine {
 
         // Select the target span before pasting, and verify the selection actually took effect
         // (Chromium/Electron contentEditable fields sometimes return .success while leaving length 0).
-        var cfRange = CFRange(location: utf16Span.location, length: utf16Span.length)
         var selectedViaAX = false
-        if let rangeValue = AXValueCreate(.cfRange, &cfRange),
-           AXUIElementSetAttributeValue(
-               element,
-               kAXSelectedTextRangeAttribute as CFString,
-               rangeValue
-           ) == .success
-        {
-            if let actual = FocusedElementReader.selectedUTF16Range(of: element),
+        if let utf16Span {
+            var cfRange = CFRange(location: utf16Span.location, length: utf16Span.length)
+            if let rangeValue = AXValueCreate(.cfRange, &cfRange),
+               AXUIElementSetAttributeValue(
+                   element,
+                   kAXSelectedTextRangeAttribute as CFString,
+                   rangeValue
+               ) == .success,
+               let actual = FocusedElementReader.selectedUTF16Range(of: element),
+               actual.location == utf16Span.location,
                actual.length >= max(1, utf16Span.length - 2)
             {
                 selectedViaAX = true
@@ -150,14 +173,10 @@ public enum TextReplacementEngine {
         }
 
         // Fall back to synthetic ⌘A when replacing the entire prompt buffer in Electron/web inputs.
-        let usedSelectAll: Bool
-        if selectedViaAX {
-            usedSelectAll = false
-        } else if isWholeBufferReplacement {
+        let usedSelectAll = !selectedViaAX
+        if usedSelectAll {
+            guard allowSelectAll else { return false }
             postCommandKey(virtualKey: 0x00) // ⌘A
-            usedSelectAll = true
-        } else {
-            return false
         }
 
         pasteboard.clearContents()
@@ -167,18 +186,16 @@ public enum TextReplacementEngine {
         pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         let expectedChangeCount = pasteboard.changeCount
 
-        Task { @MainActor in
-            if usedSelectAll {
-                // Give Electron/Chromium time to apply ⌘A before pasting.
-                try? await Task.sleep(for: .milliseconds(35))
-            }
-            postCommandKey(virtualKey: 0x09) // ⌘V
+        if usedSelectAll {
+            // Give Electron/Chromium time to apply ⌘A before pasting.
+            try? await Task.sleep(for: .milliseconds(35))
+        }
+        postCommandKey(virtualKey: 0x09) // ⌘V
 
-            try? await Task.sleep(for: .milliseconds(settleMS))
-            let pb = NSPasteboard.general
-            // Only restore if the user didn't copy something else in the meantime.
-            guard pb.changeCount == expectedChangeCount else { return }
-            pb.clearContents()
+        try? await Task.sleep(for: .milliseconds(settleMS))
+        // Only restore if the user didn't copy something else in the meantime.
+        if pasteboard.changeCount == expectedChangeCount {
+            pasteboard.clearContents()
             let restoredObjects: [NSPasteboardItem] = savedItems.map { dict in
                 let item = NSPasteboardItem()
                 for (rawType, data) in dict {
@@ -187,7 +204,7 @@ public enum TextReplacementEngine {
                 return item
             }
             if !restoredObjects.isEmpty {
-                pb.writeObjects(restoredObjects)
+                pasteboard.writeObjects(restoredObjects)
             }
         }
 

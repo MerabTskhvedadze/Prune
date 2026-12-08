@@ -310,27 +310,43 @@ public final class AppController: PruneAppViewModel {
     }
 
     private func handleSnapshot(_ snapshot: TextFieldSnapshot) {
-        tier2Task?.cancel()
-
         guard isEnabled, isAccessibilityTrusted else {
             dismissActiveSuggestion(suppressSameText: false)
             return
         }
 
-        // If the user explicitly pressed Esc on this exact buffer text, stay quiet until they edit it.
-        if let suppressedOriginalText, snapshot.text.contains(suppressedOriginalText),
-           snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines) == suppressedOriginalText
-        {
+        // Tab has its own meaning in these apps, so a pill shows only after ⌥⌘P.
+        // A pill from ⌥⌘P stays until the text changes.
+        if AppPolicy.isManualTriggerOnly(bundleID: snapshot.bundleID) {
+            if let shown = currentSnapshot, shown.text != snapshot.text {
+                dismissActiveSuggestion(suppressSameText: false)
+            }
+            if currentSuggestion == nil {
+                liveFieldDiagnostic = "Manual mode in this app: press ⌥⌘P to compress"
+            }
             return
         }
-        suppressedOriginalText = nil
+
+        tier2Task?.cancel()
 
         // Tier 1 (< 5ms deterministic pass)
-        if let suggestion = coordinator.analyzeTier1(
+        let tier1 = coordinator.analyzeTier1(
             bufferText: snapshot.text,
             caretUTF16Offset: snapshot.selectedRange.location,
             bufferWindowUTF16Offset: snapshot.windowUTF16Offset
-        ) {
+        )
+
+        // If the user pressed Esc on this exact text (a paragraph or the full buffer), stay quiet until they edit it.
+        if let suppressedOriginalText {
+            if tier1?.originalText == suppressedOriginalText
+                || snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines) == suppressedOriginalText
+            {
+                return
+            }
+            self.suppressedOriginalText = nil
+        }
+
+        if let suggestion = tier1 {
             liveFieldDiagnostic = "Suggestion active (\(suggestion.savings.formattedBadge))"
             present(suggestion: suggestion, for: snapshot)
         } else {
@@ -366,7 +382,9 @@ public final class AppController: PruneAppViewModel {
             guard !Task.isCancelled, let tier2Suggestion else { return }
 
             await MainActor.run { [weak self] in
-                guard let self, self.isEnabled else { return }
+                guard let self, self.isEnabled, !Task.isCancelled,
+                      tier2Suggestion.originalText != self.suppressedOriginalText
+                else { return }
                 // Only upgrade the pill if Tier 2 beat any active Tier 1 suggestion.
                 if let existing = self.currentSuggestion,
                    existing.originalText == tier2Suggestion.originalText,
@@ -382,6 +400,7 @@ public final class AppController: PruneAppViewModel {
     private func triggerManualCompression() {
         guard isEnabled, isAccessibilityTrusted else { return }
         guard let snapshot = watcher.readSnapshotNow() else { return }
+        suppressedOriginalText = nil
 
         if let tier1 = coordinator.analyzeTier1(
             bufferText: snapshot.text,
@@ -406,6 +425,7 @@ public final class AppController: PruneAppViewModel {
                     preference: preference
                 ) {
                     await MainActor.run {
+                        guard !Task.isCancelled else { return }
                         self?.present(suggestion: tier2, for: snapshot)
                     }
                 }
@@ -449,18 +469,22 @@ public final class AppController: PruneAppViewModel {
         dismissActiveSuggestion(suppressSameText: false)
         watcher.suppressObservation(forMilliseconds: 360)
 
-        let outcome = TextReplacementEngine.replace(suggestion: suggestion, in: snapshot)
-        switch outcome {
-        case .replacedViaAX, .replacedViaClipboardFallback:
-            sessionRewritesAccepted += 1
-            sessionTokensSaved += suggestion.savings.savedTokens
-            sessionOriginalTokens += suggestion.savings.originalTokens
-            let mode = outcome == .replacedViaAX ? "AX" : "paste"
-            lastStatusMessage = "Trimmed \(suggestion.savings.formattedBadge) in \(snapshot.appName) (\(mode))."
-        case .abortedTextChanged:
-            lastStatusMessage = "Skipped rewrite: text changed before Tab."
-        case .failed:
-            lastStatusMessage = "Could not write to \(snapshot.appName) text field."
+        Task {
+            let outcome = await TextReplacementEngine.replace(suggestion: suggestion, in: snapshot)
+            switch outcome {
+            case .replacedViaAX, .replacedViaClipboardFallback:
+                sessionRewritesAccepted += 1
+                sessionTokensSaved += suggestion.savings.savedTokens
+                sessionOriginalTokens += suggestion.savings.originalTokens
+                let mode = outcome == .replacedViaAX ? "AX" : "paste"
+                lastStatusMessage = "Trimmed \(suggestion.savings.formattedBadge) in \(snapshot.appName) (\(mode))."
+            case .pastedUnverified:
+                lastStatusMessage = "Pasted into \(snapshot.appName), but could not confirm the result."
+            case .abortedTextChanged:
+                lastStatusMessage = "Skipped rewrite: text changed before Tab."
+            case .failed:
+                lastStatusMessage = "Could not write to \(snapshot.appName) text field."
+            }
         }
     }
 
@@ -468,6 +492,8 @@ public final class AppController: PruneAppViewModel {
         if suppressSameText, let original = currentSuggestion?.originalText {
             suppressedOriginalText = original
         }
+        // A Tier 2 result for a dismissed or accepted suggestion must not bring a pill back.
+        tier2Task?.cancel()
         keyInterceptor.disarmSuggestionKeys()
         FloatingSuggestionPanel.shared.dismiss()
         currentSuggestion = nil

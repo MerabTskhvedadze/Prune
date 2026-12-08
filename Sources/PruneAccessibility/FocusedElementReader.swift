@@ -22,6 +22,9 @@ public struct TextFieldSnapshot: @unchecked Sendable {
     public let totalUTF16Length: Int
     /// Starting UTF-16 offset of `text` inside the full element buffer (`0` unless windowed).
     public let windowUTF16Offset: Int
+    /// True when `text` was joined from child `AXStaticText` nodes. Its offsets then differ from
+    /// the element's own AX text offsets, so a range selection from this text is not safe.
+    public let isTextAggregated: Bool
 
     public init(
         element: AXUIElement,
@@ -34,7 +37,8 @@ public struct TextFieldSnapshot: @unchecked Sendable {
         caretRectCG: CGRect?,
         elementFrameCG: CGRect?,
         totalUTF16Length: Int,
-        windowUTF16Offset: Int
+        windowUTF16Offset: Int,
+        isTextAggregated: Bool = false
     ) {
         self.element = element
         self.pid = pid
@@ -47,6 +51,7 @@ public struct TextFieldSnapshot: @unchecked Sendable {
         self.elementFrameCG = elementFrameCG
         self.totalUTF16Length = totalUTF16Length
         self.windowUTF16Offset = windowUTF16Offset
+        self.isTextAggregated = isTextAggregated
     }
 }
 
@@ -65,6 +70,10 @@ public enum AXReadResult: @unchecked Sendable {
 /// and WebKit inputs.
 @MainActor
 public enum FocusedElementReader {
+
+    /// Last text control found by the tree search. While it stays focused, later reads reuse it,
+    /// so the host app does not answer a full tree search on every keystroke.
+    private static var resolvedDescendant: (pid: pid_t, element: AXUIElement)?
 
     /// Primes lazy Accessibility trees on Electron and Chromium apps (`AXManualAccessibility` & `AXEnhancedUserInterface`).
     public static func primeAccessibility(pid: pid_t, bundleID: String?) {
@@ -119,10 +128,18 @@ public enum FocusedElementReader {
         if !isEditableTextElement(element),
            ["AXWindow", "AXWebArea", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXApplication"].contains(initialRole)
         {
-            primeAccessibility(pid: pid, bundleID: bundleID)
-            if let descendant = findFocusedEditableDescendant(under: element, maxNodes: 140, maxDepth: 12) {
-                element = descendant
-                AXUIElementSetMessagingTimeout(element, 0.25)
+            if let cached = resolvedDescendant, cached.pid == pid,
+               boolAttribute(kAXFocusedAttribute, of: cached.element) == true
+            {
+                element = cached.element
+            } else {
+                resolvedDescendant = nil
+                primeAccessibility(pid: pid, bundleID: bundleID)
+                if let descendant = findFocusedEditableDescendant(under: element, maxNodes: 140, maxDepth: 12) {
+                    element = descendant
+                    AXUIElementSetMessagingTimeout(element, 0.25)
+                    resolvedDescendant = (pid, descendant)
+                }
             }
         }
 
@@ -197,6 +214,7 @@ public enum FocusedElementReader {
         let text: String
         let totalLength: Int
         let windowOffset: Int
+        var isAggregated = false
 
         if let reportedCharCount, reportedCharCount > maxUTF16Chars {
             // Windowed read for very large editors so we never stall typing.
@@ -227,14 +245,17 @@ public enum FocusedElementReader {
             text = paramText
             totalLength = reportedCharCount
             windowOffset = 0
-        } else if let aggregated = collectChildStaticText(of: element, maxDepth: 4, maxNodes: 64),
-                  !aggregated.isEmpty
-        {
+        } else if let aggregated = collectChildStaticText(of: element, maxDepth: 4, maxNodes: 64) {
             // ProseMirror / TipTap / Lexical / Slate contentEditable inputs often expose text
             // inside nested AXStaticText children rather than on the root AXTextArea's AXValue.
-            text = aggregated
-            totalLength = aggregated.utf16.count
+            // A partial read must never drive a replacement, so a truncated walk counts as unreadable.
+            guard !aggregated.truncated else {
+                return .unreadableText(role: role)
+            }
+            text = aggregated.text
+            totalLength = aggregated.text.utf16.count
             windowOffset = 0
+            isAggregated = true
         } else if directValue != nil || reportedCharCount == 0 {
             return .emptyText(role: role)
         } else {
@@ -265,7 +286,8 @@ public enum FocusedElementReader {
                 caretRectCG: caretCG,
                 elementFrameCG: frameCG,
                 totalUTF16Length: totalLength,
-                windowUTF16Offset: windowOffset
+                windowUTF16Offset: windowOffset,
+                isTextAggregated: isAggregated
             )
         )
     }
@@ -393,12 +415,16 @@ public enum FocusedElementReader {
         of root: AXUIElement,
         maxDepth: Int,
         maxNodes: Int
-    ) -> String? {
+    ) -> (text: String, truncated: Bool)? {
         var chunks: [String] = []
         var visited = 0
+        var truncated = false
 
         func walk(_ node: AXUIElement, depth: Int) {
-            guard depth <= maxDepth, visited < maxNodes else { return }
+            guard depth <= maxDepth, visited < maxNodes else {
+                truncated = true
+                return
+            }
             visited += 1
 
             let role = stringAttribute(kAXRoleAttribute, of: node) ?? ""
@@ -411,7 +437,6 @@ public enum FocusedElementReader {
 
             guard let children = childrenElements(of: node), !children.isEmpty else { return }
             for child in children {
-                if visited >= maxNodes { break }
                 walk(child, depth: depth + 1)
             }
             // Add newline boundary between paragraph blocks inside rich web editors.
@@ -422,7 +447,7 @@ public enum FocusedElementReader {
 
         walk(root, depth: 0)
         let joined = chunks.joined().trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
-        return joined.isEmpty ? nil : joined
+        return joined.isEmpty ? nil : (joined, truncated)
     }
 
     // MARK: - Secure Field & Editability Guards

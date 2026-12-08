@@ -2,7 +2,9 @@
 
 Native macOS menu bar prompt-compression autocorrect (`LSUIElement`) for AI workflows.
 
-Prune watches focused prompt fields in allowlisted macOS apps (Claude Desktop, ChatGPT, Cursor, VS Code, browsers, terminals), detects conversational filler and verbose framing in under 5 ms, and floats a borderless caret-anchored suggestion pill (`NSPanel`). Press **`Tab`** to replace in place or **`Esc`** to dismiss.
+Prune watches focused prompt fields in allowlisted macOS apps (Claude Desktop, ChatGPT, Cursor, VS Code, browsers), detects conversational filler and verbose framing in under 5 ms, and floats a borderless caret-anchored suggestion pill (`NSPanel`). Press **`Tab`** to replace in place or **`Esc`** to dismiss.
+
+In IDEs, terminals, and notes apps (Slack, Notion, Linear, TextEdit, Notes), `Tab` has its own function. In these apps, Prune shows the pill only after you press `⌥⌘P`. Terminals are off by default, because their text contains the shell prompt and the scrollback. To watch a terminal, enable it in Settings.
 
 ## Core Principles
 
@@ -19,6 +21,7 @@ Prune/
 ├── Package.swift
 ├── Resources/Info.plist               # LSUIElement=true, non-sandboxed com.prune.app
 ├── Scripts/
+│   ├── ax-probe.swift                 # Diagnostic: prints the focused AX element of the front app
 │   ├── build-app.sh                   # Builds & signs .build/Prune.app
 │   └── run.sh                         # Builds & launches Prune.app (--release, --reset-tcc)
 ├── Sources/
@@ -38,7 +41,7 @@ Prune/
 │   │   ├── AXPermissions.swift        # AXIsProcessTrustedWithOptions + live AXTrustMonitor
 │   │   ├── AppQuirks.swift            # Electron/Chromium AXManualAccessibility quirk table
 │   │   ├── FocusedElementReader.swift # Secure-field guard, UTF-16 reads, CG->AppKit caret rect
-│   │   ├── LiveTextWatcher.swift      # NSWorkspace + AXObserver (zero idle polling)
+│   │   ├── LiveTextWatcher.swift      # NSWorkspace + AXObserver + 280 ms typing check after key presses
 │   │   ├── TextReplacementEngine.swift# Primary AX direct write + clipboard-safe ⌘V fallback
 │   │   └── SuggestionKeyInterceptor.swift  # Dynamic Carbon Tab/Esc capture only when pill visible
 │   ├── PruneUI/                       # SwiftUI & AppKit Floating UI
@@ -79,7 +82,7 @@ Select the **Prune** executable scheme and press **Run (`⌘R`)**.
 1. Click the **Prune** scissors icon in the macOS menu bar.
 2. Click **Grant Access** (or **Open Settings**) and enable **Prune** under **System Settings → Privacy & Security → Accessibility**.
 3. Prune detects the grant automatically (no restart required).
-4. Open **Prompt Playground** from the menu bar to test rules and protected zones right away, or start typing in Claude Desktop, Cursor, VS Code, Safari, Chrome, Ghostty, or TextEdit.
+4. Open **Prompt Playground** from the menu bar to test rules and protected zones right away, or start typing in Claude Desktop, ChatGPT, Safari, or Chrome. In Cursor, VS Code, or TextEdit, press `⌥⌘P` to show the pill.
 
 > **Rebuild tip:** With ad-hoc signing (`PRUNE_SIGN_IDENTITY=-`), macOS TCC can occasionally treat a freshly rebuilt binary as a new signature. If Accessibility looks enabled but Prune stops reading text, run:
 > ```bash

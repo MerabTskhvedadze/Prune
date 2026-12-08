@@ -12,21 +12,17 @@ public struct AppQuirks: Sendable, Equatable {
     public var preferPasteStrategy: Bool
     /// Delay before restoring the previous pasteboard snapshot after synthetic `⌘V`.
     public var pasteSettleMS: Int
-    /// Whether this app frequently omits `kAXValueChangedNotification` and benefits from keyUp-assisted snapshots.
-    public var useKeyUpAssist: Bool
 
     public init(
         needsManualAccessibility: Bool = false,
         needsEnhancedUI: Bool = false,
         preferPasteStrategy: Bool = false,
-        pasteSettleMS: Int = 140,
-        useKeyUpAssist: Bool = false
+        pasteSettleMS: Int = 140
     ) {
         self.needsManualAccessibility = needsManualAccessibility
         self.needsEnhancedUI = needsEnhancedUI
         self.preferPasteStrategy = preferPasteStrategy
         self.pasteSettleMS = pasteSettleMS
-        self.useKeyUpAssist = useKeyUpAssist
     }
 }
 
@@ -37,43 +33,37 @@ public enum AppQuirksRegistry {
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
         "com.todesktop.230313mzl4w4u92": AppQuirks( // Cursor
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
         "com.microsoft.VSCode": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
         "com.microsoft.VSCodeInsiders": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
         "com.exafunction.windsurf": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
         "com.google.antigravity": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 180,
-            useKeyUpAssist: true
+            pasteSettleMS: 180
         ),
 
         // Chromium Browsers
@@ -81,36 +71,31 @@ public enum AppQuirksRegistry {
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
         "company.thebrowser.Browser": AppQuirks( // Arc
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
         "company.thebrowser.dia": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
         "com.brave.Browser": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
         "com.microsoft.edgemac": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: true,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
 
         // WebKit & Firefox
@@ -118,15 +103,13 @@ public enum AppQuirksRegistry {
             needsManualAccessibility: false,
             needsEnhancedUI: false,
             preferPasteStrategy: true,
-            pasteSettleMS: 130,
-            useKeyUpAssist: true
+            pasteSettleMS: 130
         ),
         "org.mozilla.firefox": AppQuirks(
             needsManualAccessibility: true,
             needsEnhancedUI: false,
             preferPasteStrategy: true,
-            pasteSettleMS: 150,
-            useKeyUpAssist: true
+            pasteSettleMS: 150
         ),
 
         // Native macOS Apps
@@ -134,29 +117,25 @@ public enum AppQuirksRegistry {
             needsManualAccessibility: false,
             needsEnhancedUI: false,
             preferPasteStrategy: false,
-            pasteSettleMS: 130,
-            useKeyUpAssist: true
+            pasteSettleMS: 130
         ),
         "com.apple.TextEdit": AppQuirks(
             needsManualAccessibility: false,
             needsEnhancedUI: false,
             preferPasteStrategy: false,
-            pasteSettleMS: 120,
-            useKeyUpAssist: false
+            pasteSettleMS: 120
         ),
         "com.apple.Notes": AppQuirks(
             needsManualAccessibility: false,
             needsEnhancedUI: false,
             preferPasteStrategy: true,
-            pasteSettleMS: 140,
-            useKeyUpAssist: false
+            pasteSettleMS: 140
         ),
         "com.apple.dt.Xcode": AppQuirks(
             needsManualAccessibility: false,
             needsEnhancedUI: false,
             preferPasteStrategy: false,
-            pasteSettleMS: 130,
-            useKeyUpAssist: false
+            pasteSettleMS: 130
         ),
     ]
 
@@ -167,8 +146,7 @@ public enum AppQuirksRegistry {
                 needsManualAccessibility: true,
                 needsEnhancedUI: true,
                 preferPasteStrategy: true,
-                pasteSettleMS: 160,
-                useKeyUpAssist: true
+                pasteSettleMS: 160
             )
         }
         return known
