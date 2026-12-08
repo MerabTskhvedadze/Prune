@@ -9,6 +9,7 @@ public struct TextFieldSnapshot: @unchecked Sendable {
     public let pid: pid_t
     public let bundleID: String
     public let appName: String
+    public let elementRole: String
     /// Windowed or full text currently read from the focused element.
     public let text: String
     /// Current caret/selection span in UTF-16 code units relative to the full element value.
@@ -27,6 +28,7 @@ public struct TextFieldSnapshot: @unchecked Sendable {
         pid: pid_t,
         bundleID: String,
         appName: String,
+        elementRole: String = "AXTextArea",
         text: String,
         selectedRange: UTF16Span,
         caretRectCG: CGRect?,
@@ -38,6 +40,7 @@ public struct TextFieldSnapshot: @unchecked Sendable {
         self.pid = pid
         self.bundleID = bundleID
         self.appName = appName
+        self.elementRole = elementRole
         self.text = text
         self.selectedRange = selectedRange
         self.caretRectCG = caretRectCG
@@ -47,7 +50,19 @@ public struct TextFieldSnapshot: @unchecked Sendable {
     }
 }
 
+/// Detailed diagnostic outcome when inspecting the frontmost app's focused element.
+public enum AXReadResult: @unchecked Sendable {
+    case snapshot(TextFieldSnapshot)
+    case noFocusedElement
+    case secureFieldBlocked
+    case notEditable(role: String)
+    case emptyText(role: String)
+    case unreadableText(role: String)
+}
+
 /// Safe macOS Accessibility reader for focused text elements, caret rects, and secure-field guards.
+/// Handles native Cocoa text views, Chromium/Electron `contenteditable` inputs (ProseMirror/TipTap/Lexical),
+/// and WebKit inputs.
 @MainActor
 public enum FocusedElementReader {
 
@@ -73,30 +88,58 @@ public enum FocusedElementReader {
         }
     }
 
-    /// Reads the currently focused editable text element from `app`, returning `nil` for secure fields,
-    /// non-text elements, or inaccessible controls.
-    public static func snapshot(
+    /// Reads the currently focused editable text element from `app` with structured diagnostics.
+    public static func inspect(
         for app: NSRunningApplication,
         maxUTF16Chars: Int = 8_000
-    ) -> TextFieldSnapshot? {
-        guard let bundleID = app.bundleIdentifier else { return nil }
+    ) -> AXReadResult {
+        guard let bundleID = app.bundleIdentifier else { return .noFocusedElement }
         let pid = app.processIdentifier
         let appName = app.localizedName ?? bundleID
 
-        guard let element = focusedElement(for: pid) else { return nil }
-        AXUIElementSetMessagingTimeout(element, 0.25)
+        guard let rawFocused = focusedElement(for: pid) else {
+            return .noFocusedElement
+        }
+        AXUIElementSetMessagingTimeout(rawFocused, 0.25)
 
         // Strictly block password / secure text inputs before reading ANY value.
-        guard !isSecureElement(element) else { return nil }
-        guard isEditableTextElement(element) else { return nil }
+        if isSecureElement(rawFocused) {
+            return .secureFieldBlocked
+        }
 
-        return snapshot(
+        // In Chromium/WebKit `contenteditable` editors, focus may report an inner `AXStaticText`
+        // leaf or child `AXGroup`. Promote up to the enclosing editable container if present.
+        let element = resolveEditableContainer(startingAt: rawFocused)
+        AXUIElementSetMessagingTimeout(element, 0.25)
+
+        if isSecureElement(element) {
+            return .secureFieldBlocked
+        }
+
+        let role = stringAttribute(kAXRoleAttribute, of: element) ?? "Unknown"
+        guard isEditableTextElement(element) else {
+            return .notEditable(role: role)
+        }
+
+        return inspect(
             element: element,
             pid: pid,
             bundleID: bundleID,
             appName: appName,
+            role: role,
             maxUTF16Chars: maxUTF16Chars
         )
+    }
+
+    /// Convenience wrapper returning `TextFieldSnapshot?`.
+    public static func snapshot(
+        for app: NSRunningApplication,
+        maxUTF16Chars: Int = 8_000
+    ) -> TextFieldSnapshot? {
+        if case .snapshot(let snap) = inspect(for: app, maxUTF16Chars: maxUTF16Chars) {
+            return snap
+        }
+        return nil
     }
 
     /// Reads a fresh snapshot directly from a known `AXUIElement` (used for pre-write verification).
@@ -107,48 +150,109 @@ public enum FocusedElementReader {
         appName: String,
         maxUTF16Chars: Int = 8_000
     ) -> TextFieldSnapshot? {
-        guard !isSecureElement(element) else { return nil }
-
-        let selected = selectedUTF16Range(of: element)
-        let fullValueFallback = stringAttribute(kAXValueAttribute, of: element)
-        let totalLength = numberOfCharacters(of: element) ?? fullValueFallback?.utf16.count
-        guard let totalLength, totalLength > 0 else { return nil }
-
-        let effectiveSelection = selected ?? UTF16Span(location: totalLength, length: 0)
-
-        let text: String
-        let windowOffset: Int
-        if totalLength <= maxUTF16Chars {
-            guard let full = fullValueFallback ?? stringAttribute(kAXValueAttribute, of: element) else {
-                return nil
-            }
-            text = full
-            windowOffset = 0
-        } else {
-            // Window around the caret so multi-megabyte buffers never stall typing.
-            let start = max(0, effectiveSelection.location - maxUTF16Chars / 2)
-            let len = min(maxUTF16Chars, totalLength - start)
-            guard let slice = substring(of: element, range: CFRange(location: start, length: len)) else {
-                return nil
-            }
-            text = slice
-            windowOffset = start
-        }
-
-        let caretCG = caretRectCG(of: element, caretUTF16Location: effectiveSelection.location, totalUTF16Length: totalLength)
-        let frameCG = frameRectCG(of: element)
-
-        return TextFieldSnapshot(
+        let role = stringAttribute(kAXRoleAttribute, of: element) ?? "AXTextArea"
+        if case .snapshot(let snap) = inspect(
             element: element,
             pid: pid,
             bundleID: bundleID,
             appName: appName,
-            text: text,
-            selectedRange: effectiveSelection,
-            caretRectCG: caretCG,
-            elementFrameCG: frameCG,
-            totalUTF16Length: totalLength,
-            windowUTF16Offset: windowOffset
+            role: role,
+            maxUTF16Chars: maxUTF16Chars
+        ) {
+            return snap
+        }
+        return nil
+    }
+
+    private static func inspect(
+        element: AXUIElement,
+        pid: pid_t,
+        bundleID: String,
+        appName: String,
+        role: String,
+        maxUTF16Chars: Int
+    ) -> AXReadResult {
+        guard !isSecureElement(element) else {
+            return .secureFieldBlocked
+        }
+
+        let selected = selectedUTF16Range(of: element)
+        let directValue = stringAttribute(kAXValueAttribute, of: element)
+        let reportedCharCount = numberOfCharacters(of: element)
+
+        let text: String
+        let totalLength: Int
+        let windowOffset: Int
+
+        if let reportedCharCount, reportedCharCount > maxUTF16Chars {
+            // Windowed read for very large editors so we never stall typing.
+            let caret = selected?.location ?? reportedCharCount
+            let start = max(0, caret - maxUTF16Chars / 2)
+            let len = min(maxUTF16Chars, reportedCharCount - start)
+            if let slice = substring(of: element, range: CFRange(location: start, length: len)) {
+                text = slice
+                totalLength = reportedCharCount
+                windowOffset = start
+            } else if let directValue, !directValue.isEmpty {
+                text = directValue
+                totalLength = directValue.utf16.count
+                windowOffset = 0
+            } else {
+                return .unreadableText(role: role)
+            }
+        } else if let directValue, !directValue.isEmpty {
+            text = directValue
+            totalLength = reportedCharCount ?? directValue.utf16.count
+            windowOffset = 0
+        } else if let reportedCharCount, reportedCharCount > 0,
+                  let paramText = substring(of: element, range: CFRange(location: 0, length: reportedCharCount)),
+                  !paramText.isEmpty
+        {
+            // Common path in WebKit/Safari & Chromium contentEditable where kAXValueAttribute is nil/empty
+            // but kAXStringForRangeParameterizedAttribute returns the full buffer.
+            text = paramText
+            totalLength = reportedCharCount
+            windowOffset = 0
+        } else if let aggregated = collectChildStaticText(of: element, maxDepth: 4, maxNodes: 64),
+                  !aggregated.isEmpty
+        {
+            // ProseMirror / TipTap / Lexical / Slate contentEditable inputs often expose text
+            // inside nested AXStaticText children rather than on the root AXTextArea's AXValue.
+            text = aggregated
+            totalLength = aggregated.utf16.count
+            windowOffset = 0
+        } else if directValue != nil || reportedCharCount == 0 {
+            return .emptyText(role: role)
+        } else {
+            return .unreadableText(role: role)
+        }
+
+        guard totalLength > 0 else {
+            return .emptyText(role: role)
+        }
+
+        let effectiveSelection = selected ?? UTF16Span(location: totalLength, length: 0)
+        let caretCG = caretRectCG(
+            of: element,
+            caretUTF16Location: effectiveSelection.location,
+            totalUTF16Length: totalLength
+        )
+        let frameCG = frameRectCG(of: element)
+
+        return .snapshot(
+            TextFieldSnapshot(
+                element: element,
+                pid: pid,
+                bundleID: bundleID,
+                appName: appName,
+                elementRole: role,
+                text: text,
+                selectedRange: effectiveSelection,
+                caretRectCG: caretCG,
+                elementFrameCG: frameCG,
+                totalUTF16Length: totalLength,
+                windowUTF16Offset: windowOffset
+            )
         )
     }
 
@@ -176,6 +280,67 @@ public enum FocusedElementReader {
         }
 
         return nil
+    }
+
+    // MARK: - Container Promotion & Child Text Aggregation
+
+    /// If focus lands on an inner `AXStaticText` or non-root node inside a `contenteditable` editor,
+    /// walks up a few levels to find the enclosing `AXTextArea` / `AXTextField` / `AXEditable` element.
+    private static func resolveEditableContainer(startingAt element: AXUIElement) -> AXUIElement {
+        let initialRole = stringAttribute(kAXRoleAttribute, of: element) ?? ""
+        if ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(initialRole) {
+            return element
+        }
+
+        var current: AXUIElement? = element
+        for _ in 0..<4 {
+            guard let node = current else { break }
+            let role = stringAttribute(kAXRoleAttribute, of: node) ?? ""
+            if ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role) {
+                return node
+            }
+            if boolAttribute("AXEditable", of: node) == true, role != "AXStaticText" {
+                return node
+            }
+            current = parentElement(of: node)
+        }
+        return element
+    }
+
+    private static func collectChildStaticText(
+        of root: AXUIElement,
+        maxDepth: Int,
+        maxNodes: Int
+    ) -> String? {
+        var chunks: [String] = []
+        var visited = 0
+
+        func walk(_ node: AXUIElement, depth: Int) {
+            guard depth <= maxDepth, visited < maxNodes else { return }
+            visited += 1
+
+            let role = stringAttribute(kAXRoleAttribute, of: node) ?? ""
+            if role == "AXStaticText" {
+                if let val = stringAttribute(kAXValueAttribute, of: node), !val.isEmpty {
+                    chunks.append(val)
+                }
+                return
+            }
+
+            guard let children = childrenElements(of: node), !children.isEmpty else { return }
+            for child in children {
+                if visited >= maxNodes { break }
+                walk(child, depth: depth + 1)
+            }
+            // Add newline boundary between paragraph blocks inside rich web editors.
+            if role == "AXGroup" || role == "AXParagraph", !chunks.isEmpty, !(chunks.last?.hasSuffix("\n") ?? true) {
+                chunks.append("\n")
+            }
+        }
+
+        walk(root, depth: 0)
+        let joined = chunks.joined().trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+        return joined.isEmpty ? nil : joined
     }
 
     // MARK: - Secure Field & Editability Guards
@@ -243,13 +408,18 @@ public enum FocusedElementReader {
         {
             return true
         }
+        if AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &settable) == .success,
+           settable.boolValue
+        {
+            return true
+        }
         return false
     }
 
     // MARK: - Caret & Coordinate Conversion
 
     /// Queries `kAXBoundsForRangeParameterizedAttribute` for the current caret position.
-    /// Tries zero-length caret, current char, and preceding char (when caret sits at end-of-buffer).
+    /// Tries current char, preceding char (when caret sits at end-of-buffer), and zero-length caret.
     public static func caretRectCG(
         of element: AXUIElement,
         caretUTF16Location: Int,
@@ -391,6 +561,16 @@ public enum FocusedElementReader {
             return nil
         }
         return (value as! AXUIElement)
+    }
+
+    private static func childrenElements(of element: AXUIElement) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement]
+        else {
+            return nil
+        }
+        return array
     }
 }
 #endif

@@ -70,6 +70,7 @@ public enum AppPolicy {
         AllowlistedApp(bundleID: "com.openai.chat", displayName: "ChatGPT", category: .aiApp),
         AllowlistedApp(bundleID: "ai.perplexity.mac", displayName: "Perplexity", category: .aiApp),
         AllowlistedApp(bundleID: "com.raycast.macos", displayName: "Raycast", category: .aiApp),
+        AllowlistedApp(bundleID: "com.google.antigravity", displayName: "Antigravity", category: .aiApp),
 
         // IDEs & Code Editors
         AllowlistedApp(bundleID: "com.todesktop.230313mzl4w4u92", displayName: "Cursor", category: .ide),
@@ -86,6 +87,9 @@ public enum AppPolicy {
         AllowlistedApp(bundleID: "company.thebrowser.dia", displayName: "Dia", category: .browser),
         AllowlistedApp(bundleID: "com.brave.Browser", displayName: "Brave", category: .browser),
         AllowlistedApp(bundleID: "org.mozilla.firefox", displayName: "Firefox", category: .browser),
+        AllowlistedApp(bundleID: "app.zen-browser.zen", displayName: "Zen Browser", category: .browser),
+        AllowlistedApp(bundleID: "com.kagi.kagimacOS", displayName: "Orion", category: .browser),
+        AllowlistedApp(bundleID: "com.vivaldi.Vivaldi", displayName: "Vivaldi", category: .browser),
         AllowlistedApp(bundleID: "com.microsoft.edgemac", displayName: "Microsoft Edge", category: .browser),
 
         // Terminals (for Claude Code, Codex CLI, Aider, etc.)
@@ -97,9 +101,12 @@ public enum AppPolicy {
         AllowlistedApp(bundleID: "org.alacritty", displayName: "Alacritty", category: .terminal),
         AllowlistedApp(bundleID: "net.kovidgoyal.kitty", displayName: "Kitty", category: .terminal),
 
-        // Native Editors (convenient for drafting prompts & testing)
+        // Native & Team Editors
         AllowlistedApp(bundleID: "com.apple.TextEdit", displayName: "TextEdit", category: .notes),
         AllowlistedApp(bundleID: "com.apple.Notes", displayName: "Notes", category: .notes),
+        AllowlistedApp(bundleID: "notion.id", displayName: "Notion", category: .notes),
+        AllowlistedApp(bundleID: "com.tinyspeck.slackmacgap", displayName: "Slack", category: .notes),
+        AllowlistedApp(bundleID: "com.linear", displayName: "Linear", category: .notes),
     ]
 
     public static var defaultAllowlistedBundleIDs: Set<String> {

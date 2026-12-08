@@ -131,25 +131,33 @@ public enum TextReplacementEngine {
             return dict
         }
 
-        // Select the target span before pasting.
+        // Select the target span before pasting, and verify the selection actually took effect
+        // (Chromium/Electron contentEditable fields sometimes return .success while leaving length 0).
         var cfRange = CFRange(location: utf16Span.location, length: utf16Span.length)
         var selectedViaAX = false
-        if let rangeValue = AXValueCreate(.cfRange, &cfRange) {
-            selectedViaAX = (AXUIElementSetAttributeValue(
-                element,
-                kAXSelectedTextRangeAttribute as CFString,
-                rangeValue
-            ) == .success)
+        if let rangeValue = AXValueCreate(.cfRange, &cfRange),
+           AXUIElementSetAttributeValue(
+               element,
+               kAXSelectedTextRangeAttribute as CFString,
+               rangeValue
+           ) == .success
+        {
+            if let actual = FocusedElementReader.selectedUTF16Range(of: element),
+               actual.length >= max(1, utf16Span.length - 2)
+            {
+                selectedViaAX = true
+            }
         }
 
-        // Some Electron canvas/editor fields reject programmatic AX range selection; when replacing the
-        // entire chat prompt, fall back to synthetic ⌘A right before ⌘V.
-        if !selectedViaAX {
-            if isWholeBufferReplacement {
-                postCommandKey(virtualKey: 0x00) // ⌘A
-            } else {
-                return false
-            }
+        // Fall back to synthetic ⌘A when replacing the entire prompt buffer in Electron/web inputs.
+        let usedSelectAll: Bool
+        if selectedViaAX {
+            usedSelectAll = false
+        } else if isWholeBufferReplacement {
+            postCommandKey(virtualKey: 0x00) // ⌘A
+            usedSelectAll = true
+        } else {
+            return false
         }
 
         pasteboard.clearContents()
@@ -159,9 +167,13 @@ public enum TextReplacementEngine {
         pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         let expectedChangeCount = pasteboard.changeCount
 
-        postCommandKey(virtualKey: 0x09) // ⌘V
-
         Task { @MainActor in
+            if usedSelectAll {
+                // Give Electron/Chromium time to apply ⌘A before pasting.
+                try? await Task.sleep(for: .milliseconds(35))
+            }
+            postCommandKey(virtualKey: 0x09) // ⌘V
+
             try? await Task.sleep(for: .milliseconds(settleMS))
             let pb = NSPasteboard.general
             // Only restore if the user didn't copy something else in the meantime.

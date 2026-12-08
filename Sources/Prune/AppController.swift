@@ -26,6 +26,7 @@ public final class AppController: PruneAppViewModel {
     public private(set) var activeAppName: String?
     public private(set) var activeAppBundleID: String?
     public private(set) var activeAppPolicy: AppPolicyDecision = .notAllowlisted
+    public private(set) var liveFieldDiagnostic: String?
 
     public var allowlistedBundleIDs: Set<String> {
         didSet {
@@ -267,6 +268,34 @@ public final class AppController: PruneAppViewModel {
                 self.activeAppBundleID = bundleID
                 self.activeAppName = appName
                 self.activeAppPolicy = decision
+                switch decision {
+                case .allowed:
+                    self.liveFieldDiagnostic = "Waiting for editable text field…"
+                case .deniedPasswordManager:
+                    self.liveFieldDiagnostic = "Blocked for security (password manager)"
+                case .notAllowlisted:
+                    self.liveFieldDiagnostic = "Click Allow to watch this app"
+                case .deniedSelf:
+                    break
+                }
+            }
+        }
+
+        watcher.onReadDiagnostic = { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .snapshot(let snap):
+                self.liveFieldDiagnostic = "Reading \(snap.elementRole) (\(snap.text.count) chars)"
+            case .noFocusedElement:
+                self.liveFieldDiagnostic = "No focused Accessibility element"
+            case .secureFieldBlocked:
+                self.liveFieldDiagnostic = "Secure password field (blocked)"
+            case .notEditable(let role):
+                self.liveFieldDiagnostic = "Focused \(role) is not an editable text field"
+            case .emptyText(let role):
+                self.liveFieldDiagnostic = "Watching \(role) (empty)"
+            case .unreadableText(let role):
+                self.liveFieldDiagnostic = "\(role) does not expose AX text (GPU/canvas surface)"
             }
         }
 
@@ -302,8 +331,10 @@ public final class AppController: PruneAppViewModel {
             caretUTF16Offset: snapshot.selectedRange.location,
             bufferWindowUTF16Offset: snapshot.windowUTF16Offset
         ) {
+            liveFieldDiagnostic = "Suggestion active (\(suggestion.savings.formattedBadge))"
             present(suggestion: suggestion, for: snapshot)
         } else {
+            liveFieldDiagnostic = "Reading \(snapshot.elementRole) (\(snapshot.text.count) chars · no filler)"
             dismissActiveSuggestion(suppressSameText: false)
         }
 

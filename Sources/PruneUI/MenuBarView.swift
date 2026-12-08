@@ -56,19 +56,24 @@ public struct MenuBarView<Model: PruneAppViewModel>: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(statusColor.opacity(0.16))
+                    .fill(statusColor.opacity(0.22))
                     .frame(width: 30, height: 30)
                 Image(systemName: "scissors")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(statusColor)
+                    .foregroundStyle(.primary)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("Prune")
                     .font(.system(size: 14, weight: .semibold))
-                Text(statusText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(statusColor)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 7, height: 7)
+                    Text(statusText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
@@ -111,46 +116,62 @@ public struct MenuBarView<Model: PruneAppViewModel>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.orange.opacity(0.10))
+                .fill(Color.orange.opacity(0.14))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.28), lineWidth: 1)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
         )
     }
 
     private var activeAppCard: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("ACTIVE APP")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                Text(model.activeAppName ?? "No watched app focused")
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                Text(policyBadgeText)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(policyBadgeColor)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ACTIVE APP")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    Text(model.activeAppName ?? "Switch to an app & type")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                    if let bundleID = model.activeAppBundleID {
+                        Text(bundleID)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                if let bundleID = model.activeAppBundleID,
+                   model.activeAppPolicy != .deniedPasswordManager,
+                   model.activeAppPolicy != .deniedSelf
+                {
+                    let isIncluded = model.allowlistedBundleIDs.contains(bundleID)
+                    Button(isIncluded ? "Remove" : "Allow") {
+                        model.toggleAllowlist(for: bundleID)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
             }
 
-            Spacer()
-
-            if let bundleID = model.activeAppBundleID,
-               model.activeAppPolicy != .deniedPasswordManager,
-               model.activeAppPolicy != .deniedSelf
-            {
-                let isIncluded = model.allowlistedBundleIDs.contains(bundleID)
-                Button(isIncluded ? "Remove" : "Allow") {
-                    model.toggleAllowlist(for: bundleID)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(policyBadgeColor)
+                    .frame(width: 6, height: 6)
+                Text(model.liveFieldDiagnostic ?? policyBadgeText)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
+                .fill(Color.primary.opacity(0.06))
         )
     }
 

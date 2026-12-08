@@ -11,6 +11,7 @@ public protocol PruneAppViewModel: AnyObject, Observable {
     var activeAppName: String? { get }
     var activeAppBundleID: String? { get }
     var activeAppPolicy: AppPolicyDecision { get }
+    var liveFieldDiagnostic: String? { get }
 
     var allowlistedBundleIDs: Set<String> { get set }
     var allowAllNonDeniedApps: Bool { get set }

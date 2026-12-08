@@ -3,8 +3,9 @@ import AppKit
 import ApplicationServices
 import PruneCore
 
-/// Watches the frontmost allowlisted macOS application using `NSWorkspace` and `AXObserver`
-/// (with zero idle polling) and emits debounced `TextFieldSnapshot` updates as the user types.
+/// Watches the frontmost allowlisted macOS application using `NSWorkspace`, dual-level `AXObserver`
+/// (app + focused element), and a zero-idle-cost typing activity safety net for Electron/Chromium apps
+/// that omit `kAXValueChangedNotification`.
 @MainActor
 public final class LiveTextWatcher {
 
@@ -25,6 +26,7 @@ public final class LiveTextWatcher {
     }
 
     public var onSnapshot: ((TextFieldSnapshot) -> Void)?
+    public var onReadDiagnostic: ((AXReadResult) -> Void)?
     public var onContextInvalidated: (() -> Void)?
     public var onActiveAppChanged: ((_ bundleID: String?, _ appName: String?, _ decision: AppPolicyDecision) -> Void)?
 
@@ -33,18 +35,18 @@ public final class LiveTextWatcher {
     private var activeApp: NSRunningApplication?
     private var activeObserver: AXObserver?
     private var activeObservedPID: pid_t?
+    private var observedFocusedElement: AXUIElement?
     private var workspaceObserver: NSObjectProtocol?
     private var mouseMonitor: Any?
     private var keyUpMonitor: Any?
     private var debounceTask: Task<Void, Never>?
+    private var typingSafetyNetTask: Task<Void, Never>?
     private var suppressionDeadline: Date = .distantPast
+    private var lastDeliveredText: String?
+    private var lastDeliveredCaret: Int?
 
     public init(policyConfig: PolicyConfig = PolicyConfig()) {
         self.policyConfig = policyConfig
-    }
-
-    deinit {
-        // Explicit stop() should always be called by the owning controller on MainActor.
     }
 
     public func updatePolicy(_ newConfig: PolicyConfig) {
@@ -56,6 +58,8 @@ public final class LiveTextWatcher {
     /// Briefly ignores AX change notifications triggered by Prune's own in-place replacement.
     public func suppressObservation(forMilliseconds ms: Int) {
         suppressionDeadline = Date().addingTimeInterval(Double(ms) / 1000.0)
+        lastDeliveredText = nil
+        lastDeliveredCaret = nil
     }
 
     public func start() {
@@ -76,13 +80,12 @@ public final class LiveTextWatcher {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.onContextInvalidated?()
+                self?.scheduleSnapshotRead(delayMS: 220)
             }
         }
 
-        // Assist Electron/Chromium apps that occasionally omit `kAXValueChangedNotification`.
-        // Only schedules a read if an allowlisted app requiring keyUp assist is currently frontmost.
+        // Fast keyUp trigger for Electron/Chromium apps when global key events are delivered.
         keyUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyUp) { [weak self] event in
-            // Ignore Tab (48), Escape (53), and Return (36/76) — handled separately or commit prompt.
             let keyCode = event.keyCode
             if keyCode == 36 || keyCode == 76 {
                 Task { @MainActor [weak self] in
@@ -94,11 +97,8 @@ public final class LiveTextWatcher {
                 return
             }
             Task { @MainActor [weak self] in
-                guard let self, let bundleID = self.activeApp?.bundleIdentifier else { return }
-                let quirks = AppQuirksRegistry.quirks(for: bundleID)
-                if quirks.useKeyUpAssist {
-                    self.scheduleSnapshotRead()
-                }
+                guard let self, self.activeApp != nil else { return }
+                self.scheduleSnapshotRead()
             }
         }
 
@@ -109,6 +109,8 @@ public final class LiveTextWatcher {
         isRunning = false
         debounceTask?.cancel()
         debounceTask = nil
+        typingSafetyNetTask?.cancel()
+        typingSafetyNetTask = nil
 
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
@@ -124,6 +126,8 @@ public final class LiveTextWatcher {
         }
         detachAXObserver()
         activeApp = nil
+        lastDeliveredText = nil
+        lastDeliveredCaret = nil
     }
 
     /// Forces an immediate read of the currently focused element (e.g., on manual hotkey).
@@ -144,7 +148,10 @@ public final class LiveTextWatcher {
 
     private func attachToFrontmostApp() {
         debounceTask?.cancel()
+        typingSafetyNetTask?.cancel()
         detachAXObserver()
+        lastDeliveredText = nil
+        lastDeliveredCaret = nil
         onContextInvalidated?()
 
         guard isRunning, AXPermissions.isTrusted() else {
@@ -176,7 +183,12 @@ public final class LiveTextWatcher {
         let pid = frontmost.processIdentifier
         FocusedElementReader.primeAccessibility(pid: pid, bundleID: bundleID)
         installAXObserver(for: pid)
-        scheduleSnapshotRead(delayMS: 180)
+        attachFocusedElementNotifications(for: pid)
+        startTypingActivitySafetyNet()
+
+        // Chromium/Electron builds its AX tree asynchronously right after AXManualAccessibility is set,
+        // so read once quickly and re-bind focused element notifications shortly after.
+        scheduleSnapshotRead(delayMS: 220)
     }
 
     private func installAXObserver(for pid: pid_t) {
@@ -217,7 +229,28 @@ public final class LiveTextWatcher {
         activeObservedPID = pid
     }
 
+    /// Also registers `AXValueChanged` and `AXSelectedTextChanged` directly on the focused element,
+    /// because many Cocoa, WebKit, and Electron controls do not bubble these to `AXApplication`.
+    private func attachFocusedElementNotifications(for pid: pid_t) {
+        guard let observer = activeObserver else { return }
+        detachFocusedElementNotifications()
+
+        guard let focused = FocusedElementReader.focusedElement(for: pid) else { return }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        AXObserverAddNotification(observer, focused, kAXValueChangedNotification as CFString, refcon)
+        AXObserverAddNotification(observer, focused, kAXSelectedTextChangedNotification as CFString, refcon)
+        observedFocusedElement = focused
+    }
+
+    private func detachFocusedElementNotifications() {
+        guard let observer = activeObserver, let focused = observedFocusedElement else { return }
+        AXObserverRemoveNotification(observer, focused, kAXValueChangedNotification as CFString)
+        AXObserverRemoveNotification(observer, focused, kAXSelectedTextChangedNotification as CFString)
+        observedFocusedElement = nil
+    }
+
     private func detachAXObserver() {
+        detachFocusedElementNotifications()
         guard let observer = activeObserver else { return }
         if let pid = activeObservedPID {
             let appElement = AXUIElementCreateApplication(pid)
@@ -241,6 +274,28 @@ public final class LiveTextWatcher {
         activeObservedPID = nil
     }
 
+    /// Zero-idle-cost safety net for Electron/Chromium/WebKit apps whose AX implementations drop
+    /// `kAXValueChangedNotification`. Only reads AX when macOS reports a key press within the last 1.5s,
+    /// and skips downstream work unless text or caret actually changed.
+    private func startTypingActivitySafetyNet() {
+        typingSafetyNetTask?.cancel()
+        typingSafetyNetTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(280))
+                guard !Task.isCancelled, let self, self.isRunning, self.activeApp != nil else { continue }
+                guard Date() >= self.suppressionDeadline else { continue }
+
+                let secondsSinceKeyDown = CGEventSource.secondsSinceLastEventType(
+                    .combinedSessionState,
+                    eventType: .keyDown
+                )
+                if secondsSinceKeyDown < 1.5 {
+                    self.performSnapshotRead(onlyIfChanged: true)
+                }
+            }
+        }
+    }
+
     private func handleAXNotification(_ name: String) {
         guard isRunning, Date() >= suppressionDeadline else { return }
 
@@ -250,7 +305,12 @@ public final class LiveTextWatcher {
         }
 
         if name == kAXFocusedUIElementChangedNotification {
+            lastDeliveredText = nil
+            lastDeliveredCaret = nil
             onContextInvalidated?()
+            if let pid = activeObservedPID {
+                attachFocusedElementNotifications(for: pid)
+            }
         }
 
         scheduleSnapshotRead()
@@ -262,19 +322,35 @@ public final class LiveTextWatcher {
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled else { return }
-            self?.performSnapshotRead()
+            self?.performSnapshotRead(onlyIfChanged: false)
         }
     }
 
-    private func performSnapshotRead() {
+    private func performSnapshotRead(onlyIfChanged: Bool) {
         guard isRunning, Date() >= suppressionDeadline, let app = activeApp else {
             return
         }
-        guard let snapshot = FocusedElementReader.snapshot(for: app) else {
-            onContextInvalidated?()
-            return
+        let result = FocusedElementReader.inspect(for: app)
+        onReadDiagnostic?(result)
+
+        switch result {
+        case .snapshot(let snapshot):
+            if onlyIfChanged,
+               snapshot.text == lastDeliveredText,
+               snapshot.selectedRange.location == lastDeliveredCaret
+            {
+                return
+            }
+            lastDeliveredText = snapshot.text
+            lastDeliveredCaret = snapshot.selectedRange.location
+            onSnapshot?(snapshot)
+        case .noFocusedElement, .secureFieldBlocked, .notEditable, .emptyText, .unreadableText:
+            if lastDeliveredText != nil {
+                lastDeliveredText = nil
+                lastDeliveredCaret = nil
+                onContextInvalidated?()
+            }
         }
-        onSnapshot?(snapshot)
     }
 }
 #endif
