@@ -11,20 +11,9 @@ public struct PromptPlaygroundView<Model: PruneAppViewModel>: View {
     @State private var tier2Suggestion: CompressionSuggestion?
     @State private var isRunningTier2 = false
 
-    private static let presets: [(label: String, prompt: String)] = [
-        (
-            "Polite App Request",
-            "I was wondering if you could please help me build an application that tracks expenses, thanks in advance!"
-        ),
-        (
-            "Verbose Framing",
-            "Hi Claude, I want to build an application that has user auth and dark mode. Could you basically give me a list of steps in order to ship it as fast as possible?"
-        ),
-        (
-            "Code + Constraints",
-            "Hey there, could you please fix the race condition in `Sources/Prune/AppController.swift`? Please note that it must NEVER modify \"exact_key\" or exceed 5ms latency, thanks so much!"
-        ),
-    ]
+    private static var presets: [(label: String, prompt: String)] {
+        PlaygroundPresets.all
+    }
 
     public init(model: Model) {
         self.model = model
@@ -200,5 +189,22 @@ public struct PromptPlaygroundView<Model: PruneAppViewModel>: View {
             }
         }
     }
+}
+
+private enum PlaygroundPresets {
+    static let all: [(label: String, prompt: String)] = [
+        (
+            "Polite App Request",
+            "I was wondering if you could please help me build an application that tracks expenses, thanks in advance!"
+        ),
+        (
+            "Verbose Framing",
+            "Hi Claude, I want to build an application that has user auth and dark mode. Could you basically give me a list of steps in order to ship it as fast as possible?"
+        ),
+        (
+            "Code + Constraints",
+            "Hey there, could you please fix the race condition in `Sources/Prune/AppController.swift`? Please note that it must NEVER modify \"exact_key\" or exceed 5ms latency, thanks so much!"
+        ),
+    ]
 }
 #endif
