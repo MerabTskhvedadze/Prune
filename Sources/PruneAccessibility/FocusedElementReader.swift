@@ -97,7 +97,7 @@ public enum FocusedElementReader {
         let pid = app.processIdentifier
         let appName = app.localizedName ?? bundleID
 
-        guard let rawFocused = focusedElement(for: pid) else {
+        guard let rawFocused = focusedElement(for: pid, bundleID: bundleID) else {
             return .noFocusedElement
         }
         AXUIElementSetMessagingTimeout(rawFocused, 0.25)
@@ -109,8 +109,22 @@ public enum FocusedElementReader {
 
         // In Chromium/WebKit `contenteditable` editors, focus may report an inner `AXStaticText`
         // leaf or child `AXGroup`. Promote up to the enclosing editable container if present.
-        let element = resolveEditableContainer(startingAt: rawFocused)
+        var element = resolveEditableContainer(startingAt: rawFocused)
         AXUIElementSetMessagingTimeout(element, 0.25)
+
+        let initialRole = stringAttribute(kAXRoleAttribute, of: element) ?? "Unknown"
+
+        // Electron / Chromium OOPIF webviews frequently report `AXWindow`, `AXWebArea`, or `AXGroup`
+        // as the app-level focused element while the actual focused `AXTextArea` sits inside the webview tree.
+        if !isEditableTextElement(element),
+           ["AXWindow", "AXWebArea", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXApplication"].contains(initialRole)
+        {
+            primeAccessibility(pid: pid, bundleID: bundleID)
+            if let descendant = findFocusedEditableDescendant(under: element, maxNodes: 140, maxDepth: 12) {
+                element = descendant
+                AXUIElementSetMessagingTimeout(element, 0.25)
+            }
+        }
 
         if isSecureElement(element) {
             return .secureFieldBlocked
@@ -256,19 +270,27 @@ public enum FocusedElementReader {
         )
     }
 
-    /// Returns the currently focused `AXUIElement` for `pid` (falling back to system-wide query).
-    public static func focusedElement(for pid: pid_t) -> AXUIElement? {
+    /// Returns the currently focused `AXUIElement` for `pid`, preferring a specific control
+    /// from either the system-wide focus query or the application element over a bare `AXWindow`.
+    public static func focusedElement(for pid: pid_t, bundleID: String? = nil) -> AXUIElement? {
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.25)
 
+        var appFocused: AXUIElement?
         var value: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &value) == .success,
            let value,
            CFGetTypeID(value) == AXUIElementGetTypeID()
         {
-            return (value as! AXUIElement)
+            appFocused = (value as! AXUIElement)
         }
 
+        let appRole = appFocused.flatMap { stringAttribute(kAXRoleAttribute, of: $0) }
+        if let appFocused, appRole != "AXWindow", appRole != "AXApplication" {
+            return appFocused
+        }
+
+        // System-wide focused element often pierces Electron/webview focus when AXApplication reports AXWindow.
         let systemWide = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(systemWide, 0.25)
         var sysValue: CFTypeRef?
@@ -276,7 +298,67 @@ public enum FocusedElementReader {
            let sysValue,
            CFGetTypeID(sysValue) == AXUIElementGetTypeID()
         {
-            return (sysValue as! AXUIElement)
+            let sysElem = (sysValue as! AXUIElement)
+            var sysPID: pid_t = 0
+            if AXUIElementGetPid(sysElem, &sysPID) == .success, sysPID == pid {
+                let sysRole = stringAttribute(kAXRoleAttribute, of: sysElem)
+                if sysRole != "AXWindow", sysRole != "AXApplication" {
+                    return sysElem
+                }
+            }
+        }
+
+        // If we got AXWindow (or nil), try AXFocusedWindow so the caller can search into its AXWebArea.
+        if let appFocused {
+            return appFocused
+        }
+        var winVal: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &winVal) == .success,
+           let winVal,
+           CFGetTypeID(winVal) == AXUIElementGetTypeID()
+        {
+            return (winVal as! AXUIElement)
+        }
+        return nil
+    }
+
+    /// Bounded breadth-first search inside an `AXWindow` / `AXWebArea` container to locate
+    /// the focused editable text control in Electron / Chromium webview apps.
+    private static func findFocusedEditableDescendant(
+        under root: AXUIElement,
+        maxNodes: Int,
+        maxDepth: Int
+    ) -> AXUIElement? {
+        var queue: [(element: AXUIElement, depth: Int)] = [(root, 0)]
+        var head = 0
+        var visited = 0
+
+        while head < queue.count && visited < maxNodes {
+            let (node, depth) = queue[head]
+            head += 1
+            visited += 1
+
+            if depth > 0 {
+                let role = stringAttribute(kAXRoleAttribute, of: node) ?? ""
+                if isEditableTextElement(node),
+                   role != "AXWebArea",
+                   boolAttribute(kAXFocusedAttribute, of: node) == true
+                {
+                    return node
+                }
+            }
+
+            guard depth < maxDepth else { continue }
+            guard let children = childrenElements(of: node), !children.isEmpty else { continue }
+            for child in children {
+                if queue.count >= maxNodes { break }
+                let childRole = stringAttribute(kAXRoleAttribute, of: child) ?? ""
+                // Skip non-container chrome (menus, toolbars, buttons, images, static text) to keep BFS fast.
+                if ["AXButton", "AXMenuBar", "AXToolbar", "AXImage", "AXCheckBox", "AXRadioButton", "AXStaticText"].contains(childRole) {
+                    continue
+                }
+                queue.append((child, depth + 1))
+            }
         }
 
         return nil

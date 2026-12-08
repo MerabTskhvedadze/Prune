@@ -68,6 +68,13 @@ public enum AppQuirksRegistry {
             pasteSettleMS: 180,
             useKeyUpAssist: true
         ),
+        "com.google.antigravity": AppQuirks(
+            needsManualAccessibility: true,
+            needsEnhancedUI: true,
+            preferPasteStrategy: true,
+            pasteSettleMS: 180,
+            useKeyUpAssist: true
+        ),
 
         // Chromium Browsers
         "com.google.Chrome": AppQuirks(

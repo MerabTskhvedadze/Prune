@@ -76,11 +76,18 @@ public final class LiveTextWatcher {
             }
         }
 
-        // Dismiss floating pills cleanly if the user clicks elsewhere.
+        // Dismiss floating pills cleanly if the user clicks elsewhere, without clobbering
+        // diagnostics when clicking Prune's own menu bar icon.
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
+                let clickPoint = NSEvent.mouseLocation
+                let inMenuBar = NSScreen.screens.contains { screen in
+                    screen.frame.contains(clickPoint) && clickPoint.y >= screen.frame.maxY - 36
+                }
                 self?.onContextInvalidated?()
-                self?.scheduleSnapshotRead(delayMS: 220)
+                if !inMenuBar {
+                    self?.scheduleSnapshotRead(delayMS: 220)
+                }
             }
         }
 
