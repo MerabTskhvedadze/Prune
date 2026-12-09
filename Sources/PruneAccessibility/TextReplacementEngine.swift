@@ -67,7 +67,7 @@ public enum TextReplacementEngine {
             replacement: suggestion.compressedText,
             element: snapshot.element,
             utf16Span: current.isTextAggregated ? nil : targetSpan,
-            allowSelectAll: coversWholeBuffer && AppPolicy.category(for: snapshot.bundleID) != .terminal,
+            allowSelectAll: coversWholeBuffer && !AppPolicy.isKnownTerminal(bundleID: snapshot.bundleID),
             settleMS: quirks.pasteSettleMS
         )
         guard pasted else { return .failed }
@@ -124,7 +124,7 @@ public enum TextReplacementEngine {
             pid: pid,
             bundleID: bundleID,
             appName: appName
-        ) ?? NSRunningApplication(processIdentifier: pid).flatMap { FocusedElementReader.snapshot(for: $0) }
+        ) ?? NSRunningApplication(processIdentifier: pid).flatMap { FocusedElementReader.snapshot(for: $0, aiSites: nil) }
         guard let updated else { return nil }
 
         func collapsed(_ text: String) -> String {

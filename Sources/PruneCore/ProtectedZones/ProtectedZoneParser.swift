@@ -36,7 +36,7 @@ public enum ProtectedZoneParser {
             (.url, #"https?://[^\s<>()\[\]\"']+|file://[^\s<>()\[\]\"']+"#, []),
 
             // 5. File paths (POSIX absolute/home/relative, multi-segment with extension, Windows, or common code filenames)
-            (.filePath, #"(?<![A-Za-z0-9_])(?:~|\.\.?|\/)(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+(?::\d+(?::\d+)?)?"#, []),
+            (.filePath, #"(?<![A-Za-z0-9_])(?:~\/?|\.\.?\/?|\/)(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+(?::\d+(?::\d+)?)?"#, []),
             (.filePath, #"(?<![A-Za-z0-9_])(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?)?"#, []),
             (.filePath, #"(?<![A-Za-z0-9_])[A-Za-z]:\\(?:[^\s\\/:*?"<>|]+\\)*[^\s\\/:*?"<>|]+"#, []),
             (.filePath, #"(?<![A-Za-z0-9_./-])[A-Za-z0-9_-]+\.(?:swift|ts|tsx|js|jsx|py|rs|go|java|kt|c|cc|cpp|h|hpp|m|mm|rb|php|sh|zsh|bash|json|yaml|yml|toml|plist|xml|html|css|scss|sql|md|env|xcodeproj|pbxproj|lock)\b(?::\d+(?::\d+)?)?"#, []),
@@ -53,9 +53,10 @@ public enum ProtectedZoneParser {
             (.numberOrVersion, #"(?<![A-Za-z_])\d+(?:[.,_]\d+)*(?:%|ms|s|ns|us|µs|KB|MB|GB|TB|px|pt|x)?\b"#, []),
         ]
 
-        return specs.compactMap { kind, pattern, opts in
+        // A dropped detector removes a protection without a sign, so an invalid pattern must stop the app.
+        return specs.map { kind, pattern, opts in
             guard let regex = try? NSRegularExpression(pattern: pattern, options: opts) else {
-                return nil
+                preconditionFailure("Invalid built-in protected-zone regex: \(pattern)")
             }
             return CompiledDetector(kind: kind, regex: regex)
         }
@@ -83,9 +84,9 @@ public enum ProtectedZoneParser {
             (.forbidden, #"\bforbid(?:den|s)?\b"#),
             (.prohibited, #"\bprohibit(?:ed|s)?\b"#),
         ]
-        return raw.compactMap { constraint, pattern in
+        return raw.map { constraint, pattern in
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                return nil
+                preconditionFailure("Invalid built-in hard-constraint regex: \(pattern)")
             }
             return ConstraintPattern(constraint: constraint, regex: regex)
         }

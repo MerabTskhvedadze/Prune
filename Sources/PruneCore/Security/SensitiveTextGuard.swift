@@ -18,7 +18,12 @@ public enum SensitiveTextGuard {
             #"(?i)\b(?:password|passwd|secret|api[_\- ]?key|access[_\- ]?token|bearer)\b\s*[:=]\s*\S{6,}"#,
             #"\b(?:\d[ \-]?){13,19}\b"#,                       // Payment card digit sequence
         ]
-        return patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+        return patterns.map { pattern in
+            guard let regex = try? NSRegularExpression(pattern: pattern) else {
+                preconditionFailure("Invalid built-in sensitive-text regex: \(pattern)")
+            }
+            return regex
+        }
     }()
 
     public static func containsSensitiveData(_ text: String) -> Bool {

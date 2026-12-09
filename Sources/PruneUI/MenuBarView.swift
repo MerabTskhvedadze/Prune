@@ -146,10 +146,11 @@ public struct MenuBarView<Model: PruneAppViewModel>: View {
 
                 if let bundleID = model.activeAppBundleID,
                    model.activeAppPolicy != .deniedPasswordManager,
+                   model.activeAppPolicy != .deniedTerminal,
                    model.activeAppPolicy != .deniedSelf
                 {
                     let isIncluded = model.allowlistedBundleIDs.contains(bundleID)
-                    Button(isIncluded ? "Remove" : "Allow") {
+                    Button(isIncluded ? "Remove" : "Add AI app") {
                         model.toggleAllowlist(for: bundleID)
                     }
                     .buttonStyle(.bordered)
@@ -261,8 +262,9 @@ public struct MenuBarView<Model: PruneAppViewModel>: View {
         switch model.activeAppPolicy {
         case .allowed: return "Watching prompt fields"
         case .deniedPasswordManager: return "Blocked (password manager)"
+        case .deniedTerminal: return "Terminals not supported yet"
         case .deniedSelf: return "Prune window"
-        case .notAllowlisted: return "Not in allowlist"
+        case .notAllowlisted: return "Not an AI app"
         }
     }
 
@@ -270,7 +272,7 @@ public struct MenuBarView<Model: PruneAppViewModel>: View {
         switch model.activeAppPolicy {
         case .allowed: return Color(red: 0.10, green: 0.68, blue: 0.45)
         case .deniedPasswordManager: return .red
-        case .deniedSelf, .notAllowlisted: return .secondary
+        case .deniedSelf, .deniedTerminal, .notAllowlisted: return .secondary
         }
     }
 

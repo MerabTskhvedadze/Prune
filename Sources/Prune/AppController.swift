@@ -35,9 +35,9 @@ public final class AppController: PruneAppViewModel {
         }
     }
 
-    public var allowAllNonDeniedApps: Bool {
+    public var addedAISites: [String] {
         didSet {
-            store.saveAllowAllNonDeniedApps(allowAllNonDeniedApps)
+            store.saveAddedAISites(addedAISites)
             syncWatcherPolicy()
         }
     }
@@ -110,7 +110,7 @@ public final class AppController: PruneAppViewModel {
         self.store = store
         let enabled = store.loadIsEnabled()
         let allowlist = store.loadAllowlistedBundleIDs()
-        let allowAll = store.loadAllowAllNonDeniedApps()
+        let addedSites = store.loadAddedAISites()
         let minPct = store.loadMinReductionPercent()
         let categories = store.loadEnabledCategories()
         let tier2Pref = store.loadTier2Preference()
@@ -121,7 +121,7 @@ public final class AppController: PruneAppViewModel {
         self.isEnabled = enabled
         self.isAccessibilityTrusted = AXPermissions.isTrusted()
         self.allowlistedBundleIDs = allowlist
-        self.allowAllNonDeniedApps = allowAll
+        self.addedAISites = addedSites
         self.minReductionPercent = minPct
         self.enabledCategories = categories
         self.tier2Preference = tier2Pref
@@ -138,7 +138,7 @@ public final class AppController: PruneAppViewModel {
         self.watcher = LiveTextWatcher(
             policyConfig: LiveTextWatcher.PolicyConfig(
                 allowlistedBundleIDs: allowlist,
-                allowAllNonDeniedApps: allowAll
+                aiSites: AppPolicy.defaultAISites + addedSites
             )
         )
         self.keyInterceptor = SuggestionKeyInterceptor()
@@ -189,7 +189,9 @@ public final class AppController: PruneAppViewModel {
     }
 
     public func toggleAllowlist(for bundleID: String) {
-        guard !AppPolicy.isDeniedPasswordManager(bundleID: bundleID) else { return }
+        guard !AppPolicy.isDeniedPasswordManager(bundleID: bundleID),
+              !AppPolicy.isKnownTerminal(bundleID: bundleID)
+        else { return }
         if allowlistedBundleIDs.contains(bundleID) {
             allowlistedBundleIDs.remove(bundleID)
         } else {
@@ -273,8 +275,10 @@ public final class AppController: PruneAppViewModel {
                     self.liveFieldDiagnostic = "Waiting for editable text field…"
                 case .deniedPasswordManager:
                     self.liveFieldDiagnostic = "Blocked for security (password manager)"
+                case .deniedTerminal:
+                    self.liveFieldDiagnostic = "Terminals are not supported yet"
                 case .notAllowlisted:
-                    self.liveFieldDiagnostic = "Click Allow to watch this app"
+                    self.liveFieldDiagnostic = "Click Add AI app if this app is an AI session"
                 case .deniedSelf:
                     break
                 }
@@ -290,6 +294,8 @@ public final class AppController: PruneAppViewModel {
                 self.liveFieldDiagnostic = "No focused Accessibility element"
             case .secureFieldBlocked:
                 self.liveFieldDiagnostic = "Secure password field (blocked)"
+            case .notAISite:
+                self.liveFieldDiagnostic = "Not an AI site"
             case .notEditable(let role):
                 self.liveFieldDiagnostic = "Focused \(role) is not an editable text field"
             case .emptyText(let role):
@@ -425,8 +431,8 @@ public final class AppController: PruneAppViewModel {
                     preference: preference
                 ) {
                     await MainActor.run {
-                        guard !Task.isCancelled else { return }
-                        self?.present(suggestion: tier2, for: snapshot)
+                        guard !Task.isCancelled, let self, self.isEnabled else { return }
+                        self.present(suggestion: tier2, for: snapshot)
                     }
                 }
             }
@@ -516,7 +522,7 @@ public final class AppController: PruneAppViewModel {
         watcher.updatePolicy(
             LiveTextWatcher.PolicyConfig(
                 allowlistedBundleIDs: allowlistedBundleIDs,
-                allowAllNonDeniedApps: allowAllNonDeniedApps
+                aiSites: AppPolicy.defaultAISites + addedAISites
             )
         )
     }

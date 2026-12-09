@@ -182,4 +182,11 @@ struct Tier1LinterTests {
         }
         #expect(maxMs < 5.0)
     }
+
+    @Test("Keeps a relative path whole, with the space before it")
+    func keepsRelativePaths() {
+        let result = Tier1Linter().analyze(bufferText: "Could you please run npm install --save-dev in ./app and ../lib, thanks!")
+        #expect(result?.compressedText == "Run npm install --save-dev in ./app and ../lib")
+    }
+
 }

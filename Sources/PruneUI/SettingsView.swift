@@ -7,6 +7,8 @@ import SwiftUI
 public struct SettingsView<Model: PruneAppViewModel>: View {
     @Bindable private var model: Model
     @State private var customBundleID = ""
+    @State private var customSite = ""
+    @State private var addMessage: String?
 
     public init(model: Model) {
         self.model = model
@@ -18,7 +20,7 @@ public struct SettingsView<Model: PruneAppViewModel>: View {
                 .tabItem { Label("Compression", systemImage: "scissors") }
 
             allowlistTab
-                .tabItem { Label("Allowlist", systemImage: "app.badge.checkmark") }
+                .tabItem { Label("AI Sessions", systemImage: "app.badge.checkmark") }
 
             tier2Tab
                 .tabItem { Label("Tier 2 Local AI", systemImage: "cpu") }
@@ -88,10 +90,7 @@ public struct SettingsView<Model: PruneAppViewModel>: View {
 
     private var allowlistTab: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle("Allow all apps except password managers & secure fields", isOn: $model.allowAllNonDeniedApps)
-                .font(.system(size: 12.5, weight: .medium))
-
-            Text("Password managers (1Password, Bitwarden, Apple Passwords, KeePassXC, etc.) and AXSecureTextField inputs are permanently blocked.")
+            Text("Prune watches only AI sessions. Password managers, secure fields and terminals are blocked.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -99,14 +98,29 @@ public struct SettingsView<Model: PruneAppViewModel>: View {
                 ForEach(AppCategory.allCases, id: \.self) { category in
                     Section(category.rawValue) {
                         ForEach(AppPolicy.defaultAllowlist.filter { $0.category == category }) { app in
-                            Toggle(
-                                "\(app.displayName)  (\(app.bundleID))",
-                                isOn: Binding(
-                                    get: { model.allowlistedBundleIDs.contains(app.bundleID) },
-                                    set: { _ in model.toggleAllowlist(for: app.bundleID) }
-                                )
-                            )
-                            .disabled(model.allowAllNonDeniedApps)
+                            allowlistToggle("\(app.displayName)  (\(app.bundleID))", bundleID: app.bundleID)
+                        }
+                    }
+                }
+                if !addedApps.isEmpty {
+                    Section("Added AI Apps") {
+                        ForEach(addedApps, id: \.self) { bundleID in
+                            allowlistToggle(bundleID, bundleID: bundleID)
+                        }
+                    }
+                }
+                Section("AI Sites") {
+                    Text(AppPolicy.defaultAISites.joined(separator: ", "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(model.addedAISites, id: \.self) { site in
+                        HStack {
+                            Text(site)
+                            Spacer()
+                            Button("Remove") {
+                                model.addedAISites.removeAll { $0 == site }
+                            }
+                            .controlSize(.small)
                         }
                     }
                 }
@@ -114,17 +128,61 @@ public struct SettingsView<Model: PruneAppViewModel>: View {
             .frame(maxHeight: .infinity)
 
             HStack {
-                TextField("Add custom bundle ID (e.g. com.example.app)", text: $customBundleID)
+                TextField("Add an AI app (bundle ID, e.g. com.example.app)", text: $customBundleID)
                     .textFieldStyle(.roundedBorder)
                 Button("Add") {
                     let trimmed = customBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty, !AppPolicy.isDeniedPasswordManager(bundleID: trimmed) else { return }
-                    model.allowlistedBundleIDs.insert(trimmed)
-                    customBundleID = ""
+                    if AppPolicy.isKnownTerminal(bundleID: trimmed) {
+                        addMessage = "Terminals are not supported yet."
+                    } else if AppPolicy.isDeniedPasswordManager(bundleID: trimmed) {
+                        addMessage = "Password managers are blocked."
+                    } else {
+                        model.allowlistedBundleIDs.insert(trimmed)
+                        addMessage = nil
+                        customBundleID = ""
+                    }
                 }
                 .disabled(customBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+
+            HStack {
+                TextField("Add an AI site (e.g. chat.example.com)", text: $customSite)
+                    .textFieldStyle(.roundedBorder)
+                Button("Add") {
+                    guard let host = AppPolicy.normalizedSiteHost(customSite) else {
+                        addMessage = "Enter a site such as chat.example.com."
+                        return
+                    }
+                    if !AppPolicy.isAISite(host: host, sites: AppPolicy.defaultAISites + model.addedAISites) {
+                        model.addedAISites.append(host)
+                    }
+                    addMessage = nil
+                    customSite = ""
+                }
+                .disabled(customSite.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let addMessage {
+                Text(addMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
         }
+    }
+
+    /// Apps that the user added with "Add an AI app" (not in the built-in list).
+    private var addedApps: [String] {
+        model.allowlistedBundleIDs.subtracting(AppPolicy.defaultAllowlistedBundleIDs).sorted()
+    }
+
+    private func allowlistToggle(_ title: String, bundleID: String) -> some View {
+        Toggle(
+            title,
+            isOn: Binding(
+                get: { model.allowlistedBundleIDs.contains(bundleID) },
+                set: { _ in model.toggleAllowlist(for: bundleID) }
+            )
+        )
     }
 
     // MARK: - Tier 2 Local AI Tab

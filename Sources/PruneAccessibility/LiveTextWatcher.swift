@@ -11,16 +11,16 @@ public final class LiveTextWatcher {
 
     public struct PolicyConfig: Sendable, Equatable {
         public var allowlistedBundleIDs: Set<String>
-        public var allowAllNonDeniedApps: Bool
+        public var aiSites: [String]
         public var liveDebounceMS: Int
 
         public init(
             allowlistedBundleIDs: Set<String> = AppPolicy.defaultAllowlistedBundleIDs,
-            allowAllNonDeniedApps: Bool = false,
+            aiSites: [String] = AppPolicy.defaultAISites,
             liveDebounceMS: Int = 110
         ) {
             self.allowlistedBundleIDs = allowlistedBundleIDs
-            self.allowAllNonDeniedApps = allowAllNonDeniedApps
+            self.aiSites = aiSites
             self.liveDebounceMS = liveDebounceMS
         }
     }
@@ -144,11 +144,10 @@ public final class LiveTextWatcher {
         }
         let decision = AppPolicy.evaluate(
             bundleID: app.bundleIdentifier,
-            allowlistedBundleIDs: policyConfig.allowlistedBundleIDs,
-            allowAllNonDeniedApps: policyConfig.allowAllNonDeniedApps
+            allowlistedBundleIDs: policyConfig.allowlistedBundleIDs
         )
         guard decision == .allowed else { return nil }
-        return FocusedElementReader.snapshot(for: app)
+        return FocusedElementReader.snapshot(for: app, aiSites: policyConfig.aiSites)
     }
 
     // MARK: - App Switching & AXObserver Lifecycle
@@ -176,8 +175,7 @@ public final class LiveTextWatcher {
         let appName = frontmost.localizedName
         let decision = AppPolicy.evaluate(
             bundleID: bundleID,
-            allowlistedBundleIDs: policyConfig.allowlistedBundleIDs,
-            allowAllNonDeniedApps: policyConfig.allowAllNonDeniedApps
+            allowlistedBundleIDs: policyConfig.allowlistedBundleIDs
         )
         onActiveAppChanged?(bundleID, appName, decision)
 
@@ -335,7 +333,7 @@ public final class LiveTextWatcher {
         guard isRunning, Date() >= suppressionDeadline, let app = activeApp else {
             return
         }
-        let result = FocusedElementReader.inspect(for: app)
+        let result = FocusedElementReader.inspect(for: app, aiSites: policyConfig.aiSites)
         onReadDiagnostic?(result)
 
         switch result {
@@ -350,7 +348,7 @@ public final class LiveTextWatcher {
             lastDeliveredText = snapshot.text
             lastDeliveredCaret = snapshot.selectedRange.location
             onSnapshot?(snapshot)
-        case .noFocusedElement, .secureFieldBlocked, .notEditable, .emptyText, .unreadableText:
+        case .noFocusedElement, .secureFieldBlocked, .notAISite, .notEditable, .emptyText, .unreadableText:
             if lastDeliveredText != nil {
                 lastDeliveredText = nil
                 lastDeliveredCaret = nil

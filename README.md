@@ -2,9 +2,9 @@
 
 Native macOS menu bar prompt-compression autocorrect (`LSUIElement`) for AI workflows.
 
-Prune watches focused prompt fields in allowlisted macOS apps (Claude Desktop, ChatGPT, Cursor, VS Code, browsers), detects conversational filler and verbose framing in under 5 ms, and floats a borderless caret-anchored suggestion pill (`NSPanel`). Press **`Tab`** to replace in place or **`Esc`** to dismiss.
+Prune watches only AI sessions: the prompt fields of AI apps (Claude Desktop, ChatGPT, Perplexity) and of AI sites in a browser (claude.ai, chatgpt.com, gemini.google.com). It detects conversational filler and verbose framing in under 5 ms, and floats a borderless caret-anchored suggestion pill (`NSPanel`). Press **`Tab`** to replace in place or **`Esc`** to dismiss.
 
-In IDEs, terminals, and notes apps (Slack, Notion, Linear, TextEdit, Notes), `Tab` has its own function. In these apps, Prune shows the pill only after you press `⌥⌘P`. Terminals are off by default, because their text contains the shell prompt and the scrollback. To watch a terminal, enable it in Settings.
+Cursor, VS Code, Windsurf, Zed, Xcode and Raycast have an AI chat and also other fields, where `Tab` has its own function. In these apps, Prune shows the pill only after you press `⌥⌘P`. In a browser, Prune works only on AI sites. On each other page it does nothing. To add an AI app or an AI site, open Settings, tab AI Sessions. Terminals are not supported yet.
 
 ## Core Principles
 
@@ -48,7 +48,7 @@ Prune/
 │   │   ├── FloatingSuggestionPanel.swift   # Non-activating borderless NSPanel
 │   │   ├── SuggestionPillView.swift   # Inline diff + token savings badge + Tab/Esc hints
 │   │   ├── MenuBarView.swift          # Menu bar popover, onboarding, stats, quick allowlist
-│   │   ├── SettingsView.swift         # Rules, allowlist, Tier 2 backend settings
+│   │   ├── SettingsView.swift         # Rules, AI apps and AI sites, Tier 2 backend settings
 │   │   └── PromptPlaygroundView.swift # Local sandbox to test compression immediately
 │   └── Prune/                         # Executable macOS Menu Bar Agent
 │       ├── PruneApp.swift
@@ -82,7 +82,7 @@ Select the **Prune** executable scheme and press **Run (`⌘R`)**.
 1. Click the **Prune** scissors icon in the macOS menu bar.
 2. Click **Grant Access** (or **Open Settings**) and enable **Prune** under **System Settings → Privacy & Security → Accessibility**.
 3. Prune detects the grant automatically (no restart required).
-4. Open **Prompt Playground** from the menu bar to test rules and protected zones right away, or start typing in Claude Desktop, ChatGPT, Safari, or Chrome. In Cursor, VS Code, or TextEdit, press `⌥⌘P` to show the pill.
+4. Open **Prompt Playground** from the menu bar to test rules and protected zones right away, or start typing in Claude Desktop, in ChatGPT, or on claude.ai in Safari or Chrome. In Cursor or VS Code, press `⌥⌘P` to show the pill.
 
 > **Rebuild tip:** With ad-hoc signing (`PRUNE_SIGN_IDENTITY=-`), macOS TCC can occasionally treat a freshly rebuilt binary as a new signature. If Accessibility looks enabled but Prune stops reading text, run:
 > ```bash

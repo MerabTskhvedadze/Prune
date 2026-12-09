@@ -60,6 +60,8 @@ public enum AXReadResult: @unchecked Sendable {
     case snapshot(TextFieldSnapshot)
     case noFocusedElement
     case secureFieldBlocked
+    /// The front app is a browser and the page is not an AI site (or its URL is unreadable).
+    case notAISite
     case notEditable(role: String)
     case emptyText(role: String)
     case unreadableText(role: String)
@@ -74,6 +76,7 @@ public enum FocusedElementReader {
     /// Last text control found by the tree search. While it stays focused, later reads reuse it,
     /// so the host app does not answer a full tree search on every keystroke.
     private static var resolvedDescendant: (pid: pid_t, element: AXUIElement)?
+    private static var pageHostCache: (element: AXUIElement, host: String)?
 
     /// Primes lazy Accessibility trees on Electron and Chromium apps (`AXManualAccessibility` & `AXEnhancedUserInterface`).
     public static func primeAccessibility(pid: pid_t, bundleID: String?) {
@@ -98,8 +101,10 @@ public enum FocusedElementReader {
     }
 
     /// Reads the currently focused editable text element from `app` with structured diagnostics.
+    /// `aiSites` limits a browser to pages of these sites. Pass `nil` only to read a field again that passed this gate.
     public static func inspect(
         for app: NSRunningApplication,
+        aiSites: [String]?,
         maxUTF16Chars: Int = 8_000
     ) -> AXReadResult {
         guard let bundleID = app.bundleIdentifier else { return .noFocusedElement }
@@ -114,6 +119,13 @@ public enum FocusedElementReader {
         // Strictly block password / secure text inputs before reading ANY value.
         if isSecureElement(rawFocused) {
             return .secureFieldBlocked
+        }
+
+        // In a browser, read text only on a page of an AI site. An unreadable URL fails closed.
+        if let aiSites, AppPolicy.category(for: bundleID) == .browser,
+           !AppPolicy.isAISite(host: pageHost(of: rawFocused), sites: aiSites)
+        {
+            return .notAISite
         }
 
         // In Chromium/WebKit `contenteditable` editors, focus may report an inner `AXStaticText`
@@ -165,9 +177,10 @@ public enum FocusedElementReader {
     /// Convenience wrapper returning `TextFieldSnapshot?`.
     public static func snapshot(
         for app: NSRunningApplication,
+        aiSites: [String]?,
         maxUTF16Chars: Int = 8_000
     ) -> TextFieldSnapshot? {
-        if case .snapshot(let snap) = inspect(for: app, maxUTF16Chars: maxUTF16Chars) {
+        if case .snapshot(let snap) = inspect(for: app, aiSites: aiSites, maxUTF16Chars: maxUTF16Chars) {
             return snap
         }
         return nil
@@ -657,6 +670,36 @@ public enum FocusedElementReader {
             return nil
         }
         return value as? Bool
+    }
+
+    /// Host of the web page that holds `focused`: the `AXURL` of the nearest `AXWebArea` ancestor.
+    /// A field outside the page (the address bar) has no such ancestor, so it never counts as an AI site.
+    private static func pageHost(of focused: AXUIElement) -> String? {
+        if let cached = pageHostCache, CFEqual(cached.element, focused) {
+            return cached.host
+        }
+        var current: AXUIElement? = focused
+        // A failed parent read (also a timeout of a frozen app) ends the walk.
+        for _ in 0..<60 {
+            guard let node = current else { break }
+            if stringAttribute(kAXRoleAttribute, of: node) == "AXWebArea" {
+                guard let host = urlHost("AXURL", of: node) else { return nil }
+                pageHostCache = (focused, host)
+                return host
+            }
+            current = parentElement(of: node)
+        }
+        return nil
+    }
+
+    private static func urlHost(_ attribute: String, of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+            return nil
+        }
+        if let url = value as? URL { return url.host }
+        if let text = value as? String { return URL(string: text)?.host }
+        return nil
     }
 
     private static func parentElement(of element: AXUIElement) -> AXUIElement? {

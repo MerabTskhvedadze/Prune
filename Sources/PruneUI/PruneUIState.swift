@@ -14,7 +14,7 @@ public protocol PruneAppViewModel: AnyObject, Observable {
     var liveFieldDiagnostic: String? { get }
 
     var allowlistedBundleIDs: Set<String> { get set }
-    var allowAllNonDeniedApps: Bool { get set }
+    var addedAISites: [String] { get set }
     var minReductionPercent: Int { get set }
     var enabledCategories: Set<RuleCategory> { get set }
 

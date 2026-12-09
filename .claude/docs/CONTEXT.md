@@ -1,6 +1,6 @@
 # Project context
 
-Checked against the code on `mvp-phase-1` (commit `f2a583c`), 2026-12-08.
+Checked against the code on `feat/ai-sessions-only`, 2026-12-09.
 
 ## Product
 
@@ -62,29 +62,18 @@ State lives in three places. `AppController` holds the live state in memory (`@M
 - No prompt text goes to disk or to a log. `Sources/` has no logging call. `UserDefaults` holds only preferences.
 - Both tiers skip text that looks like a secret (`SensitiveTextGuard`).
 - Prune never reads a secure field. `FocusedElementReader` tests the role, the subrole and the labels of the element and of two ancestors.
-- Prune never watches a password manager, System Settings or `SecurityAgent`. `PreferencesStore` removes password manager ids from the allowlist when it loads and when it saves.
-- Prune watches only allowlisted apps, unless the user turns on "allow all". Terminals are off by default.
-- In IDEs, terminals and notes apps, the pill shows only after `⌥⌘P` (manual mode). See [decisions](../decisions.md).
+- Prune never watches a password manager, System Settings or `SecurityAgent`. `PreferencesStore` removes password manager ids and terminal ids from the allowlist when it loads and when it saves.
+- Prune watches only AI sessions. `AppPolicy` allows three kinds of built-in apps, and each app that the user adds. See [decisions](../decisions.md).
+- In an AI app (Claude Desktop, ChatGPT, Perplexity, Antigravity) and in an added app, Prune shows the live pill.
+- In a mixed app (Cursor, VS Code, Windsurf, Zed, Xcode, Raycast), the pill shows only after `⌥⌘P` (manual mode).
+- In a browser, Prune reads text only on a page of an AI site. On each other page it does nothing, also after `⌥⌘P`. If the URL is not readable, it does nothing.
+- A terminal is never an AI app. `AppPolicy` refuses the 8 known terminals, also when the user adds one.
 - Prune captures `Tab` and `Esc` only while the pill shows.
 - All Accessibility and UI code runs on the main actor.
 
-## Decided, not built yet
-
-The user decided these changes on 2026-12-09. The code does not have them yet, so the settled rules above still describe the current behavior.
-
-- In a browser, Prune works only on a page of an AI site. On each other page it does nothing, also after `⌥⌘P`. If Prune cannot read the URL, it does nothing. Today the live pill shows on every page, and no code reads the URL.
-- The built-in AI sites are claude.ai, chatgpt.com, gemini.google.com, perplexity.ai, copilot.microsoft.com, grok.com, chat.mistral.ai and chat.deepseek.com. Settings gets a field to add a site. A page matches when its host is equal to an entry or is a subdomain of it.
-- Cursor, VS Code, Windsurf, Zed, Xcode and Raycast are mixed apps with manual mode. Today Raycast has the live pill.
-- Slack, Notion, Linear, TextEdit and Notes leave the built-in list, and the `notes` category is deleted.
-- The 7 terminals leave the built-in list until the terminal phase.
-- The app list uses a new storage key, so Prune ignores a list that an older build stored.
-- The switch "Allow all apps" is removed. The custom app field stays with the label "Add an AI app", and an added app gets the live pill.
-- Two defects from the list of known inconsistencies get a fix in the same change: the invalid regex that is dropped without a message, and the missing `isEnabled` test on the `⌥⌘P` path.
-- The new policy logic (site match, mixed apps, added apps) gets unit tests. The docs get a checklist for the test by hand in the four Phase 1 apps, and the user runs it.
-
 ## Phases
 
-Phase 1 is done when the live pill and the replacement work by hand in Claude Desktop, ChatGPT, Safari and Chrome, with Tier 1 only. Tier 2 belongs to Phase 2. The Tier 2 code exists already, and it is off by default. No agent ran the Phase 1 test by hand.
+Phase 1 is done when the live pill and the replacement work by hand in Claude Desktop, ChatGPT, Safari and Chrome, with Tier 1 only. Tier 2 belongs to Phase 2. The Tier 2 code exists already, and it is off by default. No agent ran the Phase 1 test by hand. The steps are in [Phase 1 test](PHASE1_TEST.md), and the user runs them.
 
 AI sessions in a terminal (for example Claude Code in Rex) are the next phase after Phase 1. The feature is required: the app is not finished without it. A terminal is never an AI app, because Prune sees only the app and not the program inside it (Claude Code, nvim, the shell). The first step of that phase is a read test in Rex, before any design. A terminal has the highest risk: a wrong replacement pastes text into a shell, and the shell can run it.
 
@@ -96,12 +85,14 @@ No decision is recorded for these items, except where a line says so.
 - Tests for `PruneAccessibility`, `PruneUI` and `Prune`.
 - Statistics that survive a restart.
 - A notarization or installer step. `build-app.sh` is the only packaging script.
+- AI sessions in a terminal. See "Phases".
 - An MLX provider. A comment in `CompressionProvider.swift` names MLX, but no code exists.
 
 ## Verification state
 
-- 2026-12-08, Apple Swift 6.4.2, arm64 Mac: `swift build` passed. `swift test` passed with 32 tests in 4 suites.
+- 2026-12-09, Apple Swift 6.4.2, arm64 Mac: `swift build` passed. `swift test` passed with 35 tests in 4 suites.
 - Not verified: no agent launched the app. The reading, the pill and the replacement in real apps have no recorded test.
+- Not verified: that Safari and Chrome expose the page URL as `AXURL` on the `AXWebArea` element. The claim comes from the memory of the agent. If it is false for a browser, Prune shows no pill in that browser.
 - Not verified: `README.md` says that `PruneCore` is testable on Linux. No record confirms it.
 
 ## Known inconsistencies
@@ -110,9 +101,8 @@ The user did not decide on these. Do not fix one without a decision.
 
 - No code throws `CompressionProviderError.timeout`.
 - Three places build the Tier 2 call separately: `AppController.scheduleTier2Pass`, `AppController.triggerManualCompression` and `PromptPlaygroundView`.
-- After the Tier 2 model returns, the manual path does not test `isEnabled` again. The scheduled path does.
 - The Tier 2 pause slider starts at 350 ms (`SettingsView.swift`), but `PreferencesStore` accepts 300 ms or more.
 - The decision `.deniedPasswordManager` also covers System Settings and `SecurityAgent`, which are not password managers.
-- An invalid rule regex stops the app (`preconditionFailure` in `DefaultRules.swift`). An invalid regex in `ProtectedZoneParser` or `SensitiveTextGuard` is dropped without a message.
+- `UserDefaults` can still hold the keys `prune.allowlistedBundleIDs` and `prune.allowAllNonDeniedApps` from an older build. No code reads them.
 - `PruneUIState.swift` contains the protocol `PruneAppViewModel`. No type has the name `PruneUIState`.
 - `RuleCategory.semanticRewrite` has no Tier 1 rule. Only Tier 2 uses it, and Settings hides it.

@@ -21,7 +21,7 @@ One line per term. Use exactly these words in code, docs and replies.
 - **Aggregated text**: text that the reader joined from child `AXStaticText` nodes, because the field has no value of its own.
 - **Live pill**: the pill that shows while the user types, without a shortcut.
 - **Manual mode**: the behavior where the pill shows only after `⌥⌘P`. The shortcut is how the user says that a field is an AI session.
-- **Allowlist**: the bundle ids of the apps that Prune watches.
-- **Denylist**: the bundle ids that Prune never watches, also when the user allows all apps.
+- **Allowlist**: the bundle ids of the apps that Prune watches: the built-in apps that are on, and the apps that the user added.
+- **Denylist**: the bundle ids that Prune never watches, also when the user adds one: password managers, security dialogs and terminals.
 - **Quirk**: the per-app Accessibility configuration in `AppQuirks`.
 - **Typing check**: the 280 ms loop in `LiveTextWatcher` that reads the field after recent key presses.

@@ -8,8 +8,9 @@ import PruneEngine
 public struct PreferencesStore {
     private enum Keys {
         static let isEnabled = "prune.isEnabled"
-        static let allowlistedBundleIDs = "prune.allowlistedBundleIDs"
-        static let allowAllNonDeniedApps = "prune.allowAllNonDeniedApps"
+        // New key: a list stored by an older build can hold apps that are not AI sessions (Slack, terminals).
+        static let allowlistedBundleIDs = "prune.aiAppBundleIDs"
+        static let addedAISites = "prune.addedAISites"
         static let minReductionPercent = "prune.minReductionPercent"
         static let enabledCategories = "prune.enabledCategories"
         static let tier2Preference = "prune.tier2Preference"
@@ -34,22 +35,26 @@ public struct PreferencesStore {
 
     public func loadAllowlistedBundleIDs() -> Set<String> {
         if let saved = defaults.array(forKey: Keys.allowlistedBundleIDs) as? [String] {
-            return Set(saved).filter { !AppPolicy.isDeniedPasswordManager(bundleID: $0) }
+            return Set(saved).filter(Self.canBeAllowlisted)
         }
         return AppPolicy.defaultAllowlistedBundleIDs
     }
 
     public func saveAllowlistedBundleIDs(_ ids: Set<String>) {
-        let safe = ids.filter { !AppPolicy.isDeniedPasswordManager(bundleID: $0) }
+        let safe = ids.filter(Self.canBeAllowlisted)
         defaults.set(Array(safe).sorted(), forKey: Keys.allowlistedBundleIDs)
     }
 
-    public func loadAllowAllNonDeniedApps() -> Bool {
-        defaults.bool(forKey: Keys.allowAllNonDeniedApps)
+    private static func canBeAllowlisted(_ bundleID: String) -> Bool {
+        !AppPolicy.isDeniedPasswordManager(bundleID: bundleID) && !AppPolicy.isKnownTerminal(bundleID: bundleID)
     }
 
-    public func saveAllowAllNonDeniedApps(_ value: Bool) {
-        defaults.set(value, forKey: Keys.allowAllNonDeniedApps)
+    public func loadAddedAISites() -> [String] {
+        (defaults.array(forKey: Keys.addedAISites) as? [String] ?? []).compactMap(AppPolicy.normalizedSiteHost)
+    }
+
+    public func saveAddedAISites(_ sites: [String]) {
+        defaults.set(sites, forKey: Keys.addedAISites)
     }
 
     public func loadMinReductionPercent() -> Int {

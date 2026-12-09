@@ -27,14 +27,14 @@ struct AppPolicyAndEngineTests {
         ]
         for id in blockedIDs {
             #expect(
-                AppPolicy.evaluate(bundleID: id, allowAllNonDeniedApps: true) == .deniedPasswordManager,
+                AppPolicy.evaluate(bundleID: id, allowlistedBundleIDs: [id]) == .deniedPasswordManager,
                 "Expected \(id) to be permanently blocked"
             )
         }
     }
 
-    @Test("Allows default AI apps, IDEs, and browsers; terminals are opt-in")
-    func allowsDefaultTargetApps() {
+    @Test("Allows built-in AI apps, mixed apps and browsers; an added app is allowed; apps for people are not built in")
+    func allowsOnlyAISessionApps() {
         for id in [
             "com.anthropic.claudefordesktop",
             "com.todesktop.230313mzl4w4u92",
@@ -43,21 +43,44 @@ struct AppPolicyAndEngineTests {
         ] {
             #expect(AppPolicy.evaluate(bundleID: id) == .allowed)
         }
-        let ghostty = "com.mitchellh.ghostty"
-        #expect(AppPolicy.evaluate(bundleID: ghostty) == .notAllowlisted)
-        #expect(AppPolicy.evaluate(bundleID: ghostty, allowlistedBundleIDs: [ghostty]) == .allowed)
+        for id in ["com.tinyspeck.slackmacgap", "notion.id", "com.apple.TextEdit", "com.unknown.randomapp"] {
+            #expect(AppPolicy.evaluate(bundleID: id) == .notAllowlisted)
+        }
+        #expect(AppPolicy.evaluate(bundleID: "com.new.aichat", allowlistedBundleIDs: ["com.new.aichat"]) == .allowed)
         #expect(AppPolicy.evaluate(bundleID: AppPolicy.selfBundleID) == .deniedSelf)
-        #expect(AppPolicy.evaluate(bundleID: "com.unknown.randomapp") == .notAllowlisted)
     }
 
-    @Test("Live pill only in AI apps and browsers; IDEs, terminals and notes apps need the manual shortcut")
+    @Test("A terminal is never an AI app, also when the user adds it")
+    func terminalsAreRefused() {
+        for id in ["com.mitchellh.ghostty", "com.apple.Terminal", "com.superlogical.rex"] {
+            #expect(AppPolicy.evaluate(bundleID: id) == .deniedTerminal)
+            #expect(AppPolicy.evaluate(bundleID: id, allowlistedBundleIDs: [id]) == .deniedTerminal)
+        }
+    }
+
+    @Test("Manual mode only in mixed apps; AI apps, browsers and added apps get the live pill")
     func manualTriggerOnlyCategories() {
         #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.anthropic.claudefordesktop"))
         #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.apple.Safari"))
-        #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.unknown.randomapp"))
+        #expect(!AppPolicy.isManualTriggerOnly(bundleID: "com.new.aichat"))
         #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.microsoft.VSCode"))
-        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.mitchellh.ghostty"))
-        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.tinyspeck.slackmacgap"))
+        #expect(AppPolicy.isManualTriggerOnly(bundleID: "com.raycast.macos"))
+    }
+
+    @Test("A browser page counts only when its host is an AI site or a subdomain of one")
+    func aiSiteMatching() {
+        #expect(AppPolicy.isAISite(host: "claude.ai"))
+        #expect(AppPolicy.isAISite(host: "www.ChatGPT.com"))
+        #expect(!AppPolicy.isAISite(host: "mail.google.com"))
+        #expect(!AppPolicy.isAISite(host: "notclaude.ai"))
+        #expect(!AppPolicy.isAISite(host: "claude.ai.evil.com"))
+        #expect(!AppPolicy.isAISite(host: nil))
+        #expect(AppPolicy.isAISite(host: "chat.example.com", sites: ["example.com"]))
+
+        #expect(AppPolicy.normalizedSiteHost(" https://Chat.Example.com/new?x=1 ") == "chat.example.com")
+        #expect(AppPolicy.normalizedSiteHost("example.com:8080") == "example.com")
+        #expect(AppPolicy.normalizedSiteHost("com") == nil)
+        #expect(AppPolicy.normalizedSiteHost("not a site") == nil)
     }
 
     @Test("Ollama reply that stopped at the token cap is rejected")

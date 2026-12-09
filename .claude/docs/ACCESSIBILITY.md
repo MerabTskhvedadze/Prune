@@ -1,6 +1,6 @@
 # Accessibility
 
-Checked against the code on `mvp-phase-1` (commit `f2a583c`), 2026-12-08.
+Checked against the code on `feat/ai-sessions-only`, 2026-12-09.
 
 ## Purpose
 
@@ -28,16 +28,19 @@ The watcher gives its owner four callbacks: `onSnapshot`, `onReadDiagnostic`, `o
 
 ### Reading
 
-`FocusedElementReader.inspect(for:)` returns an `AXReadResult`. The result is a snapshot or one of five reasons: no focused element, secure field blocked, not editable, empty text, unreadable text.
+`FocusedElementReader.inspect(for:)` returns an `AXReadResult`. The result is a snapshot or one of six reasons: no focused element, secure field blocked, not an AI site, not editable, empty text, unreadable text.
 
 1. Get the focused element from the app, then from the system, then from the focused window.
 2. Stop if the element is a secure field.
-3. Walk up at most 4 parents to find an editable text element.
-4. If the element is a container (a window, a web area, a group), search its children for the focused editable element. The search is breadth first and visits at most 140 nodes.
-5. Read the text. The sources, in order, are the `AXValue` attribute, the string for the full range, and the text of child `AXStaticText` nodes.
-6. Read the selection, the caret rectangle and the element frame, and build the `TextFieldSnapshot`.
+3. If the app is a browser, find the host of the page. Stop if the host is not an AI site.
+4. Walk up at most 4 parents to find an editable text element.
+5. If the element is a container (a window, a web area, a group), search its children for the focused editable element. The search is breadth first and visits at most 140 nodes.
+6. Read the text. The sources, in order, are the `AXValue` attribute, the string for the full range, and the text of child `AXStaticText` nodes.
+7. Read the selection, the caret rectangle and the element frame, and build the `TextFieldSnapshot`.
 
-Step 4 exists for Electron apps, which report the window as focused. The reader keeps the found element in the `resolvedDescendant` cache and uses it again while that element stays focused. Before the search, the reader sets `AXManualAccessibility` and `AXEnhancedUserInterface` on the app, if the quirks of the app ask for it. These attributes tell a Chromium app to build its accessibility tree.
+For step 3, the reader walks up from the focused element to the nearest `AXWebArea` element and reads its `AXURL` attribute. The gate comes before the text read, so Prune reads no text on other pages. A field outside the page, such as the address bar, has no `AXWebArea` parent and never passes. The reader keeps the host per focused element in `pageHostCache`. `LiveTextWatcher` passes the site list (built-in sites and added sites) in `PolicyConfig.aiSites`.
+
+Step 5 exists for Electron apps, which report the window as focused. The reader keeps the found element in the `resolvedDescendant` cache and uses it again while that element stays focused. Before the search, the reader sets `AXManualAccessibility` and `AXEnhancedUserInterface` on the app, if the quirks of the app ask for it. These attributes tell a Chromium app to build its accessibility tree.
 
 Text from child nodes is aggregated text. The snapshot marks it with `isTextAggregated`. The walk stops at 64 nodes or at depth 4. If the walk stops early, the reader returns "unreadable text", because a partial text is not safe to replace.
 
@@ -63,7 +66,7 @@ If a field holds more than 8000 UTF-16 units, the reader takes a window of that 
 | `.abortedTextChanged` | The user changed the text before the write |
 | `.failed` | No snapshot, no safe selection, or the read showed the old text |
 
-In step 5, the engine first selects with the AX range and reads the selection back. If that fails, it can use `⌘A` only when two conditions are true. The suggestion covers the full field, and the app is not a terminal. Otherwise the engine returns `.failed` and pastes nothing. The pasted item carries the `TransientType` and `ConcealedType` markers, which ask clipboard managers not to record it.
+In step 5, the engine first selects with the AX range and reads the selection back. If that fails, it can use `⌘A` only when two conditions are true. The suggestion covers the full field, and the app is not a known terminal. Otherwise the engine returns `.failed` and pastes nothing. The pasted item carries the `TransientType` and `ConcealedType` markers, which ask clipboard managers not to record it.
 
 ### Hot keys
 
@@ -85,12 +88,15 @@ To support a new app, do these steps:
 1. Open the app, run `swift Scripts/ax-probe.swift`, and click the text input of the app within 4 seconds.
 2. Read the output. It shows the role of the focused element, whether it is editable, and whether the two Chromium attributes were accepted.
 3. Add an entry for the bundle id to the table in `AppQuirks.swift`.
-4. Add the app to `AppPolicy.defaultAllowlist` with its category. The category decides between the live pill and manual mode.
+4. Add the app to `AppPolicy.defaultAllowlist` with its category: AI app (live pill), mixed app (manual mode) or browser (AI sites only).
 
 `AppQuirks` has four fields: `needsManualAccessibility`, `needsEnhancedUI`, `preferPasteStrategy` and `pasteSettleMS`. The table has 17 apps. An app that is not in the table gets the careful defaults: both attributes on, paste preferred, settle time 160 ms.
 
 ## Known limits
 
+- No test by hand confirmed that a browser exposes `AXURL` on its `AXWebArea`. If a browser does not, Prune shows no pill in it.
+- If the prompt field of an AI site is inside a frame from another host, the reader sees the host of the frame. Then the page does not pass.
+- A terminal is refused by its bundle id. Prune cannot recognize a terminal that is not in `AppPolicy.knownTerminalBundleIDs`.
 - A long text in a rich editor (more than 64 child nodes, or deeper than 4 levels) is unreadable, so no pill shows there.
 - An app that draws its own text (a GPU or canvas surface) exposes no AX text.
 - `⌘A` in a block editor such as Notion can select one block or the full page. The engine does not handle this case.

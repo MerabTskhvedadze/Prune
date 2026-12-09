@@ -1,6 +1,6 @@
 # App flow
 
-Checked against the code on `mvp-phase-1` (commit `f2a583c`), 2026-12-08.
+Checked against the code on `feat/ai-sessions-only`, 2026-12-09.
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Checked against the code on `mvp-phase-1` (commit `f2a583c`), 2026-12-08.
 `handleSnapshot` runs for each snapshot from the watcher.
 
 1. If Prune is off or not trusted, close the pill and stop.
-2. If the app is in manual mode (`AppPolicy.isManualTriggerOnly`), do not analyze. Close a shown pill only if the text changed. Then stop.
+2. If the app is a mixed app (`AppPolicy.isManualTriggerOnly`), do not analyze. Close a shown pill only if the text changed. Then stop.
 3. Cancel a Tier 2 task that still runs.
 4. Run Tier 1 on the text.
 5. If the user dismissed a suggestion for this same text, stop. See "Esc suppression".
@@ -28,7 +28,7 @@ The Tier 2 pass waits for the pause delay (default 600 ms), then calls `analyzeT
 
 ### Manual mode
 
-`⌥⌘P` calls `triggerManualCompression`. The shortcut works only when the front app is allowed. It reads a snapshot at once, clears the Esc suppression and shows the Tier 1 suggestion. If Tier 2 is on, it starts Tier 2 with no delay. In a manual mode app, this is the only way to get a pill. The pill stays until the text changes.
+`⌥⌘P` calls `triggerManualCompression`. The shortcut works only when the front app is allowed. It reads a snapshot at once, clears the Esc suppression and shows the Tier 1 suggestion. If Tier 2 is on, it starts Tier 2 with no delay. In a mixed app, this is the only way to get a pill. In a browser on a page that is not an AI site, the shortcut does nothing, because the watcher returns no snapshot. The pill stays until the text changes.
 
 ### Esc suppression
 
@@ -47,7 +47,8 @@ When the user presses `Esc` or the dismiss button, the controller stores the ori
 - `AppController` is `@MainActor`. A Tier 2 task returns to the main actor before it changes state.
 - Each path that closes the pill goes through `dismissActiveSuggestion`. This method cancels the Tier 2 task, releases `Tab` and `Esc` and clears the current suggestion.
 - Close the pill and release `Tab` and `Esc` before the write to the field. `acceptActiveSuggestion` keeps this order.
-- The manual mode test comes before Tier 1, so manual mode apps cost no analysis while the user types.
+- The mixed app test comes before Tier 1, so mixed apps cost no analysis while the user types.
+- The AI site gate is in `FocusedElementReader`, not in `AppController`. A page that does not pass never produces a snapshot.
 
 ## Preferences
 
@@ -56,8 +57,8 @@ When the user presses `Esc` or the dismiss button, the controller stores the ori
 | Key | Type | Default |
 | --- | --- | --- |
 | `prune.isEnabled` | Bool | true |
-| `prune.allowlistedBundleIDs` | [String] | `AppPolicy.defaultAllowlistedBundleIDs` (the built-in list without terminals) |
-| `prune.allowAllNonDeniedApps` | Bool | false |
+| `prune.aiAppBundleIDs` | [String] | `AppPolicy.defaultAllowlistedBundleIDs` (all built-in apps) |
+| `prune.addedAISites` | [String] | empty |
 | `prune.minReductionPercent` | Int | 12 |
 | `prune.enabledCategories` | [String] | all rule categories |
 | `prune.tier2Preference` | String | off |
@@ -65,7 +66,7 @@ When the user presses `Esc` or the dismiss button, the controller stores the ori
 | `prune.ollamaModel` | String | `qwen2.5:3b` |
 | `prune.ollamaPort` | Int | 11434 |
 
-Settings has three tabs. Compression has the on and off switch, the minimum reduction and the rule categories. Allowlist has "allow all", one switch per app and a field for a custom bundle id. Tier 2 has the backend, the pause delay, and the Ollama model and port. The Ollama host is fixed to `127.0.0.1` in `AppController` and has no setting.
+Settings has three tabs. Compression has the on and off switch, the minimum reduction and the rule categories. AI Sessions has one switch per built-in app, the added apps, the AI sites, a field "Add an AI app" and a field "Add an AI site". The app field refuses a known terminal and a password manager. Tier 2 has the backend, the pause delay, and the Ollama model and port. The Ollama host is fixed to `127.0.0.1` in `AppController` and has no setting.
 
 ## How to extend it
 
@@ -75,7 +76,7 @@ Settings has three tabs. Compression has the on and off switch, the minimum redu
 
 ## Known limits
 
-- An app that is not in the built-in list has no category. It gets the live pill, also when it is an editor.
-- A stored allowlist from an older build can still contain terminals. The new default applies only when no list is stored.
-- In Cursor and VS Code, the chat box is in manual mode too, because the category belongs to the app, not to the field.
+- An app that the user adds gets the live pill in each of its fields. To add an app is to state that it is an AI app.
+- The user cannot add a mixed app. Mixed apps are built in.
+- In a mixed app, the chat box needs `⌥⌘P` too, because the category belongs to the app, not to the field.
 - The session statistics are lost when the app stops.
