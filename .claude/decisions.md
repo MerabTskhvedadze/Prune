@@ -32,3 +32,5 @@ Newest last. Never delete a replaced or rejected decision. Mark it.
 - The new app list uses a new storage key. Why: an old stored list can contain Slack or Notion, and under the new rule each stored app gets the live pill. Decided by: agent default (can be overruled).
 - On a page that is not an AI site, the menu bar popover shows "Not an AI site". Decided by: agent default (can be overruled).
 - A mixed app is always a built-in one. The user cannot add a mixed app in Settings. Why: no request for it exists. Decided by: agent default (can be overruled).
+- The app is not finished until AI sessions in a terminal work. The feature is required, not optional. Why, in the words of the user: "if it is unfixable the app will not be considered as finished". Decided by: user.
+- A terminal is never an AI app. Prune refuses to add a known terminal (the 7 from the old built-in list, and Rex) with "Add an AI app". Why: Prune sees only the app, not the program inside it. With the live pill, Prune treats text in nvim or in the shell as a prompt and captures `Tab` there. Decided by: user.

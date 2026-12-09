@@ -86,7 +86,7 @@ The user decided these changes on 2026-12-09. The code does not have them yet, s
 
 Phase 1 is done when the live pill and the replacement work by hand in Claude Desktop, ChatGPT, Safari and Chrome, with Tier 1 only. Tier 2 belongs to Phase 2. The Tier 2 code exists already, and it is off by default. No agent ran the Phase 1 test by hand.
 
-AI sessions in a terminal (for example Claude Code in Rex) are the next phase after Phase 1. The first step of that phase is a read test in Rex, before any design. A terminal has the highest risk: a wrong replacement pastes text into a shell, and the shell can run it.
+AI sessions in a terminal (for example Claude Code in Rex) are the next phase after Phase 1. The feature is required: the app is not finished without it. A terminal is never an AI app, because Prune sees only the app and not the program inside it (Claude Code, nvim, the shell). The first step of that phase is a read test in Rex, before any design. A terminal has the highest risk: a wrong replacement pastes text into a shell, and the shell can run it.
 
 ## Not built yet
 
