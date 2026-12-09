@@ -76,6 +76,8 @@ The user decided these changes on 2026-12-09. The code does not have them yet, s
 - The built-in AI sites are claude.ai, chatgpt.com, gemini.google.com, perplexity.ai, copilot.microsoft.com, grok.com, chat.mistral.ai and chat.deepseek.com. Settings gets a field to add a site. A page matches when its host is equal to an entry or is a subdomain of it.
 - Cursor, VS Code, Windsurf, Zed, Xcode and Raycast are mixed apps with manual mode. Today Raycast has the live pill.
 - Slack, Notion, Linear, TextEdit and Notes leave the built-in list, and the `notes` category is deleted.
+- The 7 terminals leave the built-in list until the terminal phase.
+- The app list uses a new storage key, so Prune ignores a list that an older build stored.
 - The switch "Allow all apps" is removed. The custom app field stays with the label "Add an AI app", and an added app gets the live pill.
 - Two defects from the list of known inconsistencies get a fix in the same change: the invalid regex that is dropped without a message, and the missing `isEnabled` test on the `⌥⌘P` path.
 - The new policy logic (site match, mixed apps, added apps) gets unit tests. The docs get a checklist for the test by hand in the four Phase 1 apps, and the user runs it.
@@ -83,6 +85,8 @@ The user decided these changes on 2026-12-09. The code does not have them yet, s
 ## Phases
 
 Phase 1 is done when the live pill and the replacement work by hand in Claude Desktop, ChatGPT, Safari and Chrome, with Tier 1 only. Tier 2 belongs to Phase 2. The Tier 2 code exists already, and it is off by default. No agent ran the Phase 1 test by hand.
+
+AI sessions in a terminal (for example Claude Code in Rex) are the next phase after Phase 1. The first step of that phase is a read test in Rex, before any design. A terminal has the highest risk: a wrong replacement pastes text into a shell, and the shell can run it.
 
 ## Not built yet
 
